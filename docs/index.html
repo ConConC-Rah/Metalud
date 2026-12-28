@@ -289,8 +289,8 @@ async function loadApps() {
     if (!cat.apps.length) el.textContent = "No apps yet.";
     for (const a of cat.apps) {
       const d = document.createElement("div"); d.className = "app";
-      d.innerHTML = `<img src="${a.icon_url || ""}" alt=""><div><div></div><div class="meta"></div></div>`;
-      d.querySelector("div > div").textContent = a.name;
+      d.innerHTML = `<img src="${a.icon_url || ""}" alt=""><div><div class="name"></div><div class="meta"></div></div>`;
+      d.querySelector(".name").textContent = a.name;
       d.querySelector(".meta").textContent = `${a.category || "game"}${a.genre ? " · " + a.genre : ""} · v${a.version_name || "?"}${a.developer ? " · " + a.developer : ""}`;
       el.append(d);
     }
