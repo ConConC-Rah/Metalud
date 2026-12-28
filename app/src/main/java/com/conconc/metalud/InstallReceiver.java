@@ -1,4 +1,4 @@
-package com.conconc.queststore;
+package com.conconc.metalud;
 
 import android.content.BroadcastReceiver;
 import android.content.Context;

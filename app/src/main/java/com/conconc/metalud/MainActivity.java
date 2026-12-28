@@ -1,8 +1,10 @@
-package com.conconc.queststore;
+package com.conconc.metalud;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
@@ -39,6 +41,8 @@ public class MainActivity extends Activity {
     // The store reads this file. Edit it on GitHub and the store updates.
     static final String CATALOG_URL =
         "https://raw.githubusercontent.com/ConConC-Rah/quest-store/main/catalog.json";
+
+    static final String OLD_STORE = "com.conconc.queststore";
 
     static final int BG = Color.rgb(28, 28, 30);
     static final int CARD = Color.rgb(44, 45, 49);
@@ -82,6 +86,20 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(BG);
         setContentView(root);
         build();
+        offerOldStoreRemoval();
+    }
+
+    // Metalud replaced an app with a different package name, so Android keeps both. Offer once to remove it.
+    void offerOldStoreRemoval() {
+        SharedPreferences prefs = getPreferences(MODE_PRIVATE);
+        if (installedVersion(OLD_STORE) < 0 || prefs.getBoolean("old_store_asked", false)) return;
+        new AlertDialog.Builder(this)
+            .setTitle("Remove the old store?")
+            .setMessage("You're on the new Metalud now. The old Quest Store app isn't needed any more.")
+            .setPositiveButton("Remove", (d, w) -> startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + OLD_STORE))))
+            .setNegativeButton("Keep it", null)
+            .setOnDismissListener(d -> prefs.edit().putBoolean("old_store_asked", true).apply())
+            .show();
     }
 
     @Override protected void onResume() { super.onResume(); render(true); load(); }
@@ -110,11 +128,13 @@ public class MainActivity extends Activity {
                 JSONObject cat = new JSONObject(readUrl(CATALOG_URL + "?t=" + System.currentTimeMillis()));
                 List<JSONObject> list = new ArrayList<>();
                 JSONArray a = cat.optJSONArray("apps");
+                JSONObject self = null; // Metalud's own entry: not shown, only used to update itself
                 for (int i = 0; a != null && i < a.length(); i++) {
                     JSONObject o = a.optJSONObject(i);
-                    if (o != null && !getPackageName().equals(o.optString("package"))) list.add(o);
+                    if (o == null) continue;
+                    if (getPackageName().equals(o.optString("package"))) self = o; else list.add(o);
                 }
-                JSONObject store = cat.optJSONObject("store");
+                final JSONObject store = self;
                 ui.post(() -> {
                     apps = list; loaded = true; failed = false;
                     render(true);

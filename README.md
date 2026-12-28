@@ -23,5 +23,8 @@ The store updates itself automatically when a new build is published.
 - `package` and `version_code` must match the APK. Raise `version_code` to push an update.
 
 ## Updating the store itself
-Push code to `main`. Actions builds `Metalud.apk`, releases it, and bumps `store.version_code`
-in the catalog, so every installed store updates itself next time it opens.
+Push code to `main`. Actions builds `Metalud.apk`, releases it, and updates the `com.conconc.metalud`
+entry in the catalog (hidden inside Metalud itself), so every installed store updates itself next time it opens.
+
+`store` in the catalog is only for the old `com.conconc.queststore` app. Leave it on build 10:
+Android can't update an app to a different package name, so old stores offer Metalud as a new install.

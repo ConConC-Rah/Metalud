@@ -1,9 +1,9 @@
 plugins { id 'com.android.application' }
 android {
-    namespace 'com.conconc.queststore'
+    namespace 'com.conconc.metalud'
     compileSdk 34
     defaultConfig {
-        applicationId 'com.conconc.queststore'
+        applicationId 'com.conconc.metalud'
         minSdk 29
         targetSdk 32
         versionCode(Integer.parseInt(System.getenv("GITHUB_RUN_NUMBER") ?: "1"))

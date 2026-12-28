@@ -286,8 +286,9 @@ async function loadApps() {
   try {
     const cat = await (await fetch(RAW + "?t=" + Date.now())).json();
     const el = $("apps"); el.innerHTML = "";
-    if (!cat.apps.length) el.textContent = "No apps yet.";
+    if (!cat.apps.some(a => a.package !== "com.conconc.metalud")) el.textContent = "No apps yet.";
     for (const a of cat.apps) {
+      if (a.package === "com.conconc.metalud") continue; // the store itself
       const d = document.createElement("div"); d.className = "app";
       d.innerHTML = `<img src="${a.icon_url || ""}" alt=""><div><div class="name"></div><div class="meta"></div></div>`;
       d.querySelector(".name").textContent = a.name;
