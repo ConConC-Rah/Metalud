@@ -17,12 +17,16 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.7' }
       - run: gradle :app:assembleRelease
-      - run: cp app/build/outputs/apk/release/app-release.apk QuestStore.apk
+      - run: cp app/build/outputs/apk/release/app-release.apk Metalud.apk
+      # Old download links and older installs still ask for this name
+      - run: cp Metalud.apk QuestStore.apk
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: Quest Store build ${{ github.run_number }}
-          files: QuestStore.apk
+          name: Metalud build ${{ github.run_number }}
+          files: |
+            Metalud.apk
+            QuestStore.apk
           make_latest: true
       - name: Tell installed stores to update themselves
         run: |

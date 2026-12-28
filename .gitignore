@@ -1,4 +1,5 @@
 build/
 .gradle/
 local.properties
+Metalud.apk
 QuestStore.apk

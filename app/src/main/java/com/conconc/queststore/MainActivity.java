@@ -6,23 +6,25 @@ import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
-import android.graphics.Color;
-import android.graphics.Outline;
-import android.graphics.Typeface;
+import android.content.res.Configuration;
+import android.graphics.*;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.text.Editable;
+import android.text.InputType;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
+import android.view.inputmethod.EditorInfo;
 import android.widget.*;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -38,68 +40,94 @@ public class MainActivity extends Activity {
     static final String CATALOG_URL =
         "https://raw.githubusercontent.com/ConConC-Rah/quest-store/main/catalog.json";
 
-    static final int GREEN = Color.rgb(1, 135, 95);
-    static final int GREEN_LIGHT = Color.rgb(225, 245, 236);
-    static final int TEXT = Color.rgb(32, 33, 36);
-    static final int TEXT2 = Color.rgb(95, 99, 104);
-    static final int LINE = Color.rgb(218, 220, 224);
+    static final int BG = Color.rgb(28, 28, 30);
+    static final int CARD = Color.rgb(44, 45, 49);
+    static final int NAVY = Color.rgb(38, 56, 140);
+    static final int TEXT = Color.WHITE;
+    static final int TEXT2 = Color.rgb(176, 179, 186);
+    static final int DARK = Color.rgb(28, 30, 33);
+    static final int GREEN = Color.rgb(49, 204, 70);
+    static final int GLASS = Color.argb(215, 74, 76, 88);
+    static final long HERO_MS = 7000;
 
     final ExecutorService net = Executors.newFixedThreadPool(4);
     final Handler ui = new Handler(Looper.getMainLooper());
-    final Map<String, Bitmap> iconCache = new HashMap<>();
+    final Map<String, Bitmap> imageCache = new HashMap<>();
     final Map<String, String> progress = new HashMap<>(); // package -> "42%" while downloading
+    final List<Runnable> liveLabels = new ArrayList<>();  // refresh button text without redrawing the page
 
-    JSONArray apps = new JSONArray();
-    String device = isQuest() ? "vr" : "phone"; // vr | phone
-    String category = "game";   // game | app
-    JSONObject detail = null;   // app being viewed, or null for home
+    List<JSONObject> apps = new ArrayList<>();
+    boolean loaded = false, failed = false;
     boolean selfUpdateStarted = false;
 
+    String page = "home";       // home | game | app | library
+    String genre = null;        // set after "See all" on a genre row
+    String query = "";
+    JSONObject detail = null;   // app being viewed, or null
+
     FrameLayout root;
-    LinearLayout content;
-    TextView status;
+    LinearLayout content, tabs;
+    ScrollView scroll;
+    EditText search;
+    int heroIndex = 0;
+    Runnable heroTick;
 
     // ---------- lifecycle ----------
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        getWindow().setStatusBarColor(Color.WHITE);
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(BG);
         root = new FrameLayout(this);
-        root.setBackgroundColor(Color.WHITE);
+        root.setBackgroundColor(BG);
         setContentView(root);
-        render();
+        build();
     }
 
-    @Override protected void onResume() { super.onResume(); load(); }
+    @Override protected void onResume() { super.onResume(); render(true); load(); }
+
+    @Override protected void onPause() { super.onPause(); stopHero(); }
+
+    @Override protected void onDestroy() {
+        ui.removeCallbacksAndMessages(null);
+        super.onDestroy();
+    }
+
+    // The window was resized: lay everything out again for the new width.
+    @Override public void onConfigurationChanged(Configuration c) { super.onConfigurationChanged(c); build(); }
 
     @Override public void onBackPressed() {
-        if (detail != null) { detail = null; render(); } else super.onBackPressed();
+        if (detail != null) { detail = null; render(false); }
+        else if (!query.isEmpty()) search.setText("");
+        else if (genre != null) { genre = null; render(false); }
+        else if (!page.equals("home")) go("home");
+        else super.onBackPressed();
     }
 
     void load() {
         net.execute(() -> {
             try {
                 JSONObject cat = new JSONObject(readUrl(CATALOG_URL + "?t=" + System.currentTimeMillis()));
+                List<JSONObject> list = new ArrayList<>();
                 JSONArray a = cat.optJSONArray("apps");
+                for (int i = 0; a != null && i < a.length(); i++) {
+                    JSONObject o = a.optJSONObject(i);
+                    if (o != null && !getPackageName().equals(o.optString("package"))) list.add(o);
+                }
                 JSONObject store = cat.optJSONObject("store");
                 ui.post(() -> {
-                    apps = a == null ? new JSONArray() : filterOutSelf(a);
-                    render();
+                    apps = list; loaded = true; failed = false;
+                    render(true);
                     if (store != null) maybeSelfUpdate(store);
                 });
             } catch (Exception e) {
-                ui.post(() -> { if (status != null) status.setText("Can't reach the catalog. Check your Wi-Fi and press refresh."); });
+                ui.post(() -> {
+                    failed = true;
+                    if (loaded) toast("Can't reach the store. Check your Wi-Fi.");
+                    render(true);
+                });
             }
         });
-    }
-
-    JSONArray filterOutSelf(JSONArray a) {
-        JSONArray out = new JSONArray();
-        for (int i = 0; i < a.length(); i++) {
-            JSONObject o = a.optJSONObject(i);
-            if (o != null && !getPackageName().equals(o.optString("package"))) out.put(o);
-        }
-        return out;
     }
 
     // The store updates itself: if the catalog says a newer store exists, install it.
@@ -110,261 +138,462 @@ public class MainActivity extends Activity {
         String url = store.optString("apk_url");
         if (latest > mine && !url.isEmpty() && getPackageManager().canRequestPackageInstalls()) {
             selfUpdateStarted = true;
-            Toast.makeText(this, "Updating Quest Store...", Toast.LENGTH_LONG).show();
+            toast("Updating Metalud...");
             download(getPackageName(), url);
         }
     }
 
-    // ---------- rendering ----------
+    // ---------- frame: scrolling page with the navigation floating on top ----------
 
-    void render() {
+    void build() {
         root.removeAllViews();
-        ScrollView sv = new ScrollView(this);
-        content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setGravity(Gravity.START | Gravity.TOP);
-        int pad = narrow() ? 16 : 40;
-        content.setPadding(dp(pad), dp(16), dp(pad), dp(40));
-        sv.addView(content, new FrameLayout.LayoutParams(-1, -2, Gravity.START | Gravity.TOP));
-        root.addView(sv, new FrameLayout.LayoutParams(-1, -1, Gravity.START | Gravity.TOP));
-        if (detail == null) renderHome(); else renderDetail(detail);
+        scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        content = column();
+        scroll.addView(content, new FrameLayout.LayoutParams(-1, -2));
+        root.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+
+        LinearLayout header = narrow() ? column() : row();
+        header.setPadding(dp(gutter()), dp(16), dp(gutter()), 0);
+        // Take initial focus so the search box doesn't open the keyboard by itself
+        header.setFocusableInTouchMode(true);
+
+        tabs = row();
+        tabs.setBackground(round(GLASS, 24));
+        tabs.setPadding(dp(4), dp(4), dp(4), dp(4));
+        header.addView(tabs, new LinearLayout.LayoutParams(-2, dp(48)));
+        if (!narrow()) header.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+
+        LinearLayout right = row();
+        search = new EditText(this);
+        search.setHint("Search");
+        search.setHintTextColor(Color.rgb(225, 226, 230));
+        search.setTextColor(TEXT);
+        search.setTextSize(15);
+        search.setSingleLine(true);
+        search.setInputType(InputType.TYPE_CLASS_TEXT);
+        search.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        search.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        search.setBackground(round(GLASS, 24));
+        search.setPadding(dp(16), 0, dp(16), 0);
+        search.setCompoundDrawablePadding(dp(10));
+        Drawable glass = new Glyph(false);
+        glass.setBounds(0, 0, dp(18), dp(18));
+        search.setCompoundDrawablesRelative(glass, null, null, null);
+        search.setText(query);
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable e) {
+                query = e.toString().trim();
+                detail = null;
+                render(false);
+            }
+        });
+        right.addView(search, narrow() ? new LinearLayout.LayoutParams(0, dp(48), 1)
+                                       : new LinearLayout.LayoutParams(dp(170), dp(48)));
+        View avatar = new View(this);
+        avatar.setBackground(new Glyph(true));
+        avatar.setContentDescription("Your library");
+        tap(avatar, () -> go("library"));
+        LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(dp(46), dp(46));
+        al.leftMargin = dp(12);
+        right.addView(avatar, al);
+        LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(narrow() ? -1 : -2, -2);
+        if (narrow()) rl.topMargin = dp(10);
+        header.addView(right, rl);
+        root.addView(header, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+        render(false);
+    }
+
+    void go(String p) {
+        page = p; genre = null; detail = null;
+        if (!query.isEmpty()) search.setText(""); // also redraws
+        else render(false);
+    }
+
+    void open(JSONObject a) { detail = a; render(false); }
+
+    // ---------- pages ----------
+
+    void render(boolean keepScroll) {
+        int y = keepScroll ? scroll.getScrollY() : 0;
+        stopHero();
+        liveLabels.clear();
+        content.removeAllViews();
+
+        tabs.removeAllViews();
+        tabs.addView(tab("Home", "home"));
+        tabs.addView(tab("Games", "game"));
+        tabs.addView(tab("Apps", "app"));
+        tabs.addView(tab("Library", "library"));
+
+        if (detail != null) renderDetail(detail);
+        else if (!query.isEmpty()) renderSearch();
+        else if (page.equals("home") && genre == null) renderHome();
+        else renderList();
+
+        content.addView(new View(this), new LinearLayout.LayoutParams(1, dp(36)));
+        scroll.post(() -> scroll.scrollTo(0, y));
     }
 
     void renderHome() {
-        // Top bar: logo, title, category tabs, refresh
-        LinearLayout top = row();
-        ImageView logo = new ImageView(this);
-        logo.setImageResource(R.mipmap.ic_launcher);
-        top.addView(logo, new LinearLayout.LayoutParams(dp(44), dp(44)));
-        TextView brand = text("Quest Store", 24, TEXT, false);
-        brand.setPadding(dp(10), 0, dp(36), 0);
-        top.addView(brand);
-        LinearLayout tabs = row();
-        tabs.addView(tab("Games", "game"));
-        tabs.addView(tab("Apps", "app"));
-        if (!narrow()) top.addView(tabs);
-        top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-        TextView refresh = pill(narrow() ? "↻" : "↻  Refresh", false);
-        refresh.setOnClickListener(v -> { status.setText("Refreshing..."); load(); });
-        top.addView(refresh);
-        content.addView(top);
-        if (narrow()) { tabs.setPadding(0, dp(8), 0, 0); content.addView(tabs); }
+        List<JSONObject> newest = new ArrayList<>(apps); // publishing adds to the end of the catalog
+        Collections.reverse(newest);
 
-        // Device chips
-        LinearLayout chips = row();
-        chips.setPadding(0, dp(18), 0, dp(18));
-        chips.addView(chip("🥽  VR", "vr"));
-        chips.addView(chip("📱  Phone", "phone"));
-        content.addView(chips);
+        List<JSONObject> featured = new ArrayList<>();
+        for (JSONObject a : newest) if (a.optBoolean("featured") && featured.size() < 7) featured.add(a);
+        if (featured.isEmpty()) featured.addAll(newest.subList(0, Math.min(5, newest.size())));
+        content.addView(hero(featured));
 
-        status = text("", 14, TEXT2, false);
-        content.addView(status);
-
-        List<JSONObject> shown = new ArrayList<>();
-        for (int i = 0; i < apps.length(); i++) {
-            JSONObject a = apps.optJSONObject(i);
-            if (a == null) continue;
-            String d = a.optString("device", "vr");
-            String c = a.optString("category", "game");
-            boolean devOk = d.equals(device) || d.equals("both");
-            if (devOk && c.equals(category)) shown.add(a);
+        if (apps.isEmpty()) return;
+        shelf("New and updated", newest.subList(0, Math.min(10, newest.size())), null);
+        Map<String, List<JSONObject>> genres = new LinkedHashMap<>();
+        for (JSONObject a : newest) {
+            String g = a.optString("genre").trim();
+            if (!g.isEmpty()) genres.computeIfAbsent(g, k -> new ArrayList<>()).add(a);
         }
-        if (shown.isEmpty()) {
-            status.setText(apps.length() == 0 ? "Loading..." :
-                "No " + (category.equals("game") ? "games" : "apps") + " for " + (device.equals("vr") ? "VR" : "phone") + " yet.");
-            return;
-        }
-
-        // Featured banner: first app marked "featured", else the first one shown
-        JSONObject feat = shown.get(0);
-        for (JSONObject a : shown) if (a.optBoolean("featured")) { feat = a; break; }
-        content.addView(banner(feat));
-
-        // Recommended row
-        content.addView(heading("Recommended for you"));
-        HorizontalScrollView hs = new HorizontalScrollView(this);
-        hs.setHorizontalScrollBarEnabled(false);
-        LinearLayout tiles = row();
-        tiles.setGravity(Gravity.TOP);
-        for (JSONObject a : shown) tiles.addView(tile(a));
-        hs.addView(tiles);
-        content.addView(hs);
-
-        // Full list
-        content.addView(heading("All " + (category.equals("game") ? "games" : "apps")));
-        for (JSONObject a : shown) content.addView(listRow(a));
+        for (Map.Entry<String, List<JSONObject>> g : genres.entrySet())
+            shelf(g.getKey(), g.getValue(), () -> { genre = g.getKey(); render(false); });
+        shelf("Games", inCategory("game"), () -> go("game"));
+        shelf("Apps", inCategory("app"), () -> go("app"));
     }
 
-    View banner(JSONObject a) {
-        FrameLayout box = new FrameLayout(this);
-        box.setBackground(round(Color.rgb(16, 18, 22), 24));
-        clip(box, 24);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(narrow() ? 330 : 300));
-        lp.setMargins(0, dp(8), 0, dp(8));
-        box.setLayoutParams(lp);
+    void renderList() {
+        List<JSONObject> shown = new ArrayList<>();
+        String title, empty;
+        if (genre != null) {
+            title = genre; empty = "Nothing here yet";
+            for (JSONObject a : apps) if (a.optString("genre").trim().equals(genre)) shown.add(a);
+        } else if (page.equals("library")) {
+            title = "Library"; empty = "Nothing installed from Metalud yet";
+            for (JSONObject a : apps) if (needsUpdate(a)) shown.add(a);
+            for (JSONObject a : apps) if (installedVersion(a.optString("package")) >= 0 && !needsUpdate(a)) shown.add(a);
+        } else {
+            boolean games = page.equals("game");
+            title = games ? "Games" : "Apps"; empty = games ? "No games yet" : "No apps yet";
+            shown = inCategory(page);
+        }
+        titleBar(title);
+        grid(shown, empty);
+    }
 
-        String bannerUrl = a.optString("banner_url");
+    void renderSearch() {
+        String q = query.toLowerCase(Locale.ROOT);
+        List<JSONObject> shown = new ArrayList<>();
+        for (JSONObject a : apps) {
+            String hay = a.optString("name") + " " + a.optString("developer") + " " + a.optString("genre")
+                + " " + a.optString("tagline") + " " + a.optString("description");
+            if (hay.toLowerCase(Locale.ROOT).contains(q)) shown.add(a);
+        }
+        titleBar("Results for “" + query + "”");
+        grid(shown, "No matches");
+    }
+
+    List<JSONObject> inCategory(String c) {
+        List<JSONObject> out = new ArrayList<>();
+        for (JSONObject a : apps) if (a.optString("category", "game").equals(c)) out.add(a);
+        return out;
+    }
+
+    // ---------- big banner ----------
+
+    View hero(List<JSONObject> list) {
+        FrameLayout box = new FrameLayout(this);
+        box.setBackgroundColor(NAVY);
+        box.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(narrow() ? 380 : 340)));
+
         ImageView art = new ImageView(this);
         art.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        art.setAlpha(0.55f);
-        box.addView(art, new FrameLayout.LayoutParams(-1, -1));
-        loadImage(bannerUrl.isEmpty() ? a.optString("icon_url") : bannerUrl, art);
+        FrameLayout.LayoutParams artLp = new FrameLayout.LayoutParams(
+            narrow() ? -1 : (int) (getResources().getDisplayMetrics().widthPixels * 0.68f), -1, Gravity.END);
+        box.addView(art, artLp);
 
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
+        int clear = Color.argb(0, 38, 56, 140);
+        View fade = new View(this);
+        fade.setBackground(narrow()
+            ? new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{NAVY, NAVY, clear})
+            : new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{NAVY, clear, clear}));
+        FrameLayout.LayoutParams fadeLp = new FrameLayout.LayoutParams(artLp);
+        box.addView(fade, fadeLp);
+        View shade = new View(this); // keeps the navigation readable over bright art
+        shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[]{Color.argb(170, 12, 14, 24), Color.TRANSPARENT}));
+        box.addView(shade, new FrameLayout.LayoutParams(-1, dp(130)));
+
+        LinearLayout col = column();
         col.setGravity(Gravity.BOTTOM | Gravity.START);
-        col.setPadding(dp(32), dp(28), dp(32), dp(28));
-        TextView title = text(a.optString("tagline", a.optString("name")), narrow() ? 24 : 34, Color.WHITE, true);
+        col.setPadding(dp(gutter()), 0, dp(gutter()), dp(narrow() ? 48 : 60));
+        TextView title = text("", 28, TEXT, true);
+        oneLine(title);
+        TextView sub = text("", 15, Color.rgb(222, 225, 236), false);
+        sub.setMaxLines(2);
+        sub.setEllipsize(TextUtils.TruncateAt.END);
+        sub.setPadding(0, dp(8), 0, dp(18));
+        TextView button = pill("See details");
         col.addView(title);
-        TextView sub = text(a.optString("description"), 16, Color.rgb(220, 220, 220), false);
-        sub.setMaxLines(2); sub.setEllipsize(TextUtils.TruncateAt.END);
-        sub.setPadding(0, dp(6), 0, dp(18));
-        col.addView(sub, new LinearLayout.LayoutParams(narrow() ? -1 : dp(620), -2));
+        col.addView(sub);
+        col.addView(button);
+        box.addView(col, new FrameLayout.LayoutParams(narrow() ? -1 : dp(440), -1, Gravity.START));
 
-        LinearLayout r = row();
-        ImageView ic = icon(a, 64, 14);
-        r.addView(ic);
-        LinearLayout names = new LinearLayout(this);
-        names.setOrientation(LinearLayout.VERTICAL);
-        names.setPadding(dp(14), 0, dp(28), 0);
-        names.addView(text(a.optString("name"), 18, Color.WHITE, false));
-        names.addView(text(deviceLabel(a) + (a.optString("version_name").isEmpty() ? "" : "  •  v" + a.optString("version_name")), 13, Color.rgb(200, 200, 200), false));
-        r.addView(names);
-        if (narrow()) { col.addView(r); View ab = actionButton(a, false); LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-2, -2); bl.topMargin = dp(14); col.addView(ab, bl); }
-        else { r.addView(actionButton(a, true)); col.addView(r); }
-        box.addView(col, new FrameLayout.LayoutParams(-1, -1));
-        box.setOnClickListener(v -> open(a));
+        if (list.isEmpty()) {
+            title.setText("Metalud");
+            sub.setText(loaded ? "New games and apps show up here as soon as they're published."
+                : failed ? "Can't reach the store. Check your Wi-Fi and try again." : "Loading...");
+            button.setText(failed && !loaded ? "Try again" : "Refresh");
+            button.setVisibility(loaded || failed ? View.VISIBLE : View.GONE);
+            tap(button, () -> { button.setText("Refreshing..."); load(); });
+            return box;
+        }
+
+        LinearLayout dots = row();
+        Runnable[] show = new Runnable[1];
+        show[0] = () -> {
+            heroIndex = Math.floorMod(heroIndex, list.size());
+            JSONObject a = list.get(heroIndex);
+            title.setText(a.optString("name"));
+            String tag = a.optString("tagline");
+            sub.setText((tag.isEmpty() ? "" : tag + "\n") + meta(a));
+            tap(button, () -> open(a));
+            art.setImageDrawable(null);
+            loadArt(a, art, 48);
+            art.setAlpha(0f);
+            art.animate().alpha(1f).setDuration(400).start();
+            dots.removeAllViews();
+            for (int i = 0; i < list.size() && list.size() > 1; i++) {
+                final int n = i;
+                FrameLayout hit = new FrameLayout(this); // bigger than the dot, easier to aim at
+                View dot = new View(this);
+                dot.setBackground(round(i == heroIndex ? Color.WHITE : Color.argb(170, 255, 255, 255), 5));
+                hit.addView(dot, new FrameLayout.LayoutParams(dp(i == heroIndex ? 20 : 9), dp(9), Gravity.CENTER));
+                hit.setOnClickListener(v -> { heroIndex = n; show[0].run(); startHero(); });
+                dots.addView(hit, new LinearLayout.LayoutParams(dp(i == heroIndex ? 30 : 20), dp(32)));
+            }
+        };
+        FrameLayout.LayoutParams dl = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+        dl.setMargins(0, 0, dp(gutter()), dp(8));
+        box.addView(dots, dl);
+        show[0].run();
+        if (list.size() > 1) {
+            heroTick = () -> { heroIndex++; show[0].run(); startHero(); };
+            startHero();
+        }
         return box;
     }
 
-    View tile(JSONObject a) {
-        LinearLayout t = new LinearLayout(this);
-        t.setOrientation(LinearLayout.VERTICAL);
-        t.setPadding(0, 0, dp(22), 0);
-        int ts = narrow() ? 104 : 150;
-        t.addView(icon(a, ts, narrow() ? 22 : 30));
-        TextView n = text(a.optString("name"), 16, TEXT, false);
-        n.setPadding(0, dp(10), 0, 0);
-        n.setMaxLines(1); n.setEllipsize(TextUtils.TruncateAt.END);
-        t.addView(n, new LinearLayout.LayoutParams(dp(ts), -2));
-        t.addView(text(stateLabel(a), 13, TEXT2, false));
-        t.setOnClickListener(v -> open(a));
-        return t;
+    void startHero() {
+        if (heroTick == null) return;
+        ui.removeCallbacks(heroTick);
+        ui.postDelayed(heroTick, HERO_MS);
     }
 
-    View listRow(JSONObject a) {
-        LinearLayout r = row();
-        r.setPadding(0, dp(12), 0, dp(12));
-        r.addView(icon(a, 72, 16));
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(16), 0, dp(16), 0);
-        col.addView(text(a.optString("name"), 17, TEXT, false));
-        TextView d = text(a.optString("description"), 14, TEXT2, false);
-        d.setMaxLines(1); d.setEllipsize(TextUtils.TruncateAt.END);
-        col.addView(d);
-        col.addView(text(deviceLabel(a), 12, GREEN, false));
-        r.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
-        r.addView(actionButton(a, false));
-        r.setOnClickListener(v -> open(a));
-        return r;
+    void stopHero() {
+        if (heroTick != null) ui.removeCallbacks(heroTick);
+        heroTick = null;
     }
+
+    // ---------- rows, grids and cards ----------
+
+    void shelf(String title, List<JSONObject> list, Runnable seeAll) {
+        if (list.isEmpty()) return;
+        LinearLayout head = row();
+        head.setPadding(dp(gutter()), dp(26), dp(gutter()), dp(14));
+        head.addView(oneLine(text(title, 19, TEXT, true)), new LinearLayout.LayoutParams(0, -2, 1));
+        if (seeAll != null) {
+            TextView all = text("See all", 15, TEXT, false);
+            all.setPadding(dp(12), dp(4), 0, dp(4));
+            tap(all, seeAll);
+            head.addView(all);
+        }
+        content.addView(head);
+
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.setClipToPadding(false);
+        hs.setPadding(dp(gutter()), 0, dp(gutter()), 0);
+        LinearLayout cards = row();
+        cards.setGravity(Gravity.TOP);
+        for (JSONObject a : list) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(218), -2);
+            lp.rightMargin = dp(18);
+            cards.addView(card(a, dp(218)), lp);
+        }
+        hs.addView(cards);
+        content.addView(hs);
+    }
+
+    void titleBar(String title) {
+        TextView t = oneLine(text(title, 26, TEXT, true));
+        t.setPadding(dp(gutter()), dp(narrow() ? 148 : 92), dp(gutter()), dp(18));
+        content.addView(t);
+    }
+
+    void grid(List<JSONObject> list, String empty) {
+        if (list.isEmpty()) {
+            TextView t = text(loaded ? empty : failed ? "Can't reach the store. Check your Wi-Fi." : "Loading...", 16, TEXT2, false);
+            t.setPadding(dp(gutter()), dp(4), dp(gutter()), dp(18));
+            content.addView(t);
+            TextView b = pill("Refresh");
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.leftMargin = dp(gutter());
+            tap(b, () -> { b.setText("Refreshing..."); load(); });
+            content.addView(b, lp);
+            return;
+        }
+        int usable = getResources().getDisplayMetrics().widthPixels - 2 * dp(gutter());
+        int cols = Math.max(1, (usable + dp(18)) / dp(218));
+        int w = (usable - (cols - 1) * dp(18)) / cols;
+        LinearLayout r = null;
+        for (int i = 0; i < list.size(); i++) {
+            if (i % cols == 0) {
+                r = row();
+                r.setGravity(Gravity.TOP);
+                r.setPadding(dp(gutter()), 0, dp(gutter()), dp(24));
+                content.addView(r);
+            }
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(w, -2);
+            if (i % cols > 0) lp.leftMargin = dp(18);
+            r.addView(card(list.get(i), w), lp);
+        }
+    }
+
+    View card(JSONObject a, int width) {
+        LinearLayout c = column();
+        FrameLayout pic = new FrameLayout(this);
+        pic.setBackground(round(CARD, 12));
+        clip(pic, 12);
+        ImageView iv = new ImageView(this);
+        loadArt(a, iv, 14);
+        pic.addView(iv, new FrameLayout.LayoutParams(-1, -1));
+        String badge = needsUpdate(a) ? "Update" : a.optString("badge");
+        if (!badge.isEmpty()) {
+            TextView t = oneLine(text(badge, 12, DARK, true));
+            t.setBackground(round(Color.WHITE, 5));
+            t.setPadding(dp(8), dp(3), dp(8), dp(3));
+            FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+            bl.setMargins(dp(6), dp(6), dp(6), 0);
+            pic.addView(t, bl);
+        }
+        c.addView(pic, new LinearLayout.LayoutParams(-1, width * 9 / 16));
+        TextView name = oneLine(text(a.optString("name"), 16, TEXT, true));
+        name.setPadding(0, dp(10), 0, dp(2));
+        c.addView(name);
+        c.addView(oneLine(text(kind(a), 13, TEXT2, false)));
+        TextView state = text("", 14, GREEN, true);
+        state.setPadding(0, dp(2), 0, 0);
+        live(() -> state.setText(stateLabel(a)));
+        c.addView(state);
+        tap(c, () -> open(a));
+        return c;
+    }
+
+    // ---------- app page ----------
 
     void renderDetail(JSONObject a) {
-        TextView back = text("←  Back", 16, GREEN, true);
-        back.setPadding(0, dp(4), 0, dp(20));
-        back.setOnClickListener(v -> onBackPressed());
-        content.addView(back);
+        LinearLayout top = column();
+        top.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{NAVY, BG}));
+        top.setPadding(dp(gutter()), dp(narrow() ? 140 : 84), dp(gutter()), dp(8));
+        TextView back = text("‹  Back", 16, TEXT, true);
+        back.setPadding(0, dp(6), dp(20), dp(16));
+        tap(back, this::onBackPressed);
+        top.addView(back, new LinearLayout.LayoutParams(-2, -2));
 
-        LinearLayout head = row();
-        head.setGravity(Gravity.TOP | Gravity.START);
-        if (narrow()) head.setOrientation(LinearLayout.VERTICAL);
-        head.addView(icon(a, narrow() ? 96 : 140, 24));
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(narrow() ? 0 : dp(28), narrow() ? dp(16) : 0, 0, 0);
-        col.addView(text(a.optString("name"), 34, TEXT, false));
-        if (!a.optString("developer").isEmpty()) col.addView(text(a.optString("developer"), 16, GREEN, true));
-        String meta = deviceLabel(a) + (a.optString("version_name").isEmpty() ? "" : "  •  Version " + a.optString("version_name"));
-        TextView m = text(meta, 14, TEXT2, false);
-        m.setPadding(0, dp(6), 0, dp(18));
+        LinearLayout head = narrow() ? column() : row();
+        FrameLayout pic = new FrameLayout(this);
+        pic.setBackground(round(CARD, 16));
+        clip(pic, 16);
+        ImageView iv = new ImageView(this);
+        loadArt(a, iv, 24);
+        pic.addView(iv, new FrameLayout.LayoutParams(-1, -1));
+        head.addView(pic, new LinearLayout.LayoutParams(dp(narrow() ? 288 : 384), dp(narrow() ? 162 : 216)));
+
+        LinearLayout col = column();
+        col.setPadding(narrow() ? 0 : dp(30), narrow() ? dp(18) : 0, 0, 0);
+        col.addView(text(a.optString("name"), 30, TEXT, true));
+        if (!a.optString("developer").isEmpty()) col.addView(text(a.optString("developer"), 16, TEXT2, false));
+        TextView m = text(meta(a) + (a.optString("version_name").isEmpty() ? "" : " • Version " + a.optString("version_name")), 15, TEXT2, false);
+        m.setPadding(0, dp(6), 0, dp(20));
         col.addView(m);
-        View btn = actionButton(a, true);
-        col.addView(btn);
-        head.addView(col);
-        content.addView(head);
+        col.addView(actionButton(a), new LinearLayout.LayoutParams(-2, -2));
+        head.addView(col, narrow() ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1));
+        top.addView(head);
+        content.addView(top);
 
         JSONArray shots = a.optJSONArray("screenshots");
         if (shots != null && shots.length() > 0) {
             HorizontalScrollView hs = new HorizontalScrollView(this);
-            hs.setPadding(0, dp(28), 0, 0);
+            hs.setHorizontalScrollBarEnabled(false);
+            hs.setClipToPadding(false);
+            hs.setPadding(dp(gutter()), dp(24), dp(gutter()), 0);
             LinearLayout r = row();
             for (int i = 0; i < shots.length(); i++) {
-                ImageView iv = new ImageView(this);
-                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                iv.setBackground(round(LINE, 14));
-                clip(iv, 14);
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(420), dp(236));
-                lp.setMargins(0, 0, dp(14), 0);
-                r.addView(iv, lp);
-                loadImage(shots.optString(i), iv);
+                ImageView s = new ImageView(this);
+                s.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                s.setBackground(round(CARD, 14));
+                clip(s, 14);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(368), dp(207));
+                lp.rightMargin = dp(16);
+                r.addView(s, lp);
+                loadImage(shots.optString(i), s);
             }
             hs.addView(r);
             content.addView(hs);
         }
 
-        content.addView(heading("About this " + (a.optString("category", "game").equals("app") ? "app" : "game")));
-        TextView desc = text(a.optString("description"), 16, TEXT, false);
+        TextView h = text("About", 19, TEXT, true);
+        h.setPadding(dp(gutter()), dp(28), dp(gutter()), dp(10));
+        content.addView(h);
+        String about = a.optString("description");
+        TextView desc = text(about.isEmpty() ? "No description." : about, 16, Color.rgb(214, 216, 222), false);
         desc.setLineSpacing(0, 1.3f);
+        desc.setPadding(dp(gutter()), 0, dp(gutter()), 0);
         content.addView(desc);
     }
 
     // ---------- install button ----------
 
+    boolean needsUpdate(JSONObject a) {
+        int have = installedVersion(a.optString("package"));
+        return have >= 0 && have < a.optInt("version_code", 0);
+    }
+
     String stateLabel(JSONObject a) {
         String pkg = a.optString("package");
         if (progress.containsKey(pkg)) return progress.get(pkg);
-        int have = installedVersion(pkg);
-        if (have < 0) return "Not installed";
-        if (have < a.optInt("version_code", 0)) return "Update available";
-        return "Installed";
+        if (installedVersion(pkg) < 0) return "Free";
+        return needsUpdate(a) ? "Update available" : "Installed";
     }
 
-    View actionButton(JSONObject a, boolean big) {
+    View actionButton(JSONObject a) {
         String pkg = a.optString("package");
-        int have = installedVersion(pkg);
-        int want = a.optInt("version_code", 0);
-        String label;
-        boolean filled = true;
-        if (progress.containsKey(pkg)) label = progress.get(pkg);
-        else if (have < 0) label = "Install";
-        else if (have < want) label = "Update";
-        else { label = "Open"; filled = false; }
-        TextView b = pill(label, filled);
-        if (big) { b.setTextSize(17); b.setPadding(dp(40), dp(12), dp(40), dp(12)); }
-        final boolean isOpen = label.equals("Open");
-        b.setOnClickListener(v -> {
+        TextView b = pill("");
+        b.setTextSize(17);
+        b.setPadding(dp(44), dp(13), dp(44), dp(13));
+        live(() -> b.setText(progress.containsKey(pkg) ? progress.get(pkg)
+            : installedVersion(pkg) < 0 ? "Install" : needsUpdate(a) ? "Update" : "Open"));
+        tap(b, () -> {
             if (progress.containsKey(pkg)) return;
-            if (isOpen) {
+            if (installedVersion(pkg) >= 0 && !needsUpdate(a)) {
                 Intent li = getPackageManager().getLaunchIntentForPackage(pkg);
                 if (li != null) startActivity(li);
-                else Toast.makeText(this, "Launch it from your Quest library (Unknown Sources)", Toast.LENGTH_LONG).show();
-            } else {
-                if (!getPackageManager().canRequestPackageInstalls()) { askInstallPermission(); return; }
-                download(pkg, a.optString("apk_url"));
-            }
+                else toast("Launch it from your Quest library (Unknown Sources)");
+            } else if (!getPackageManager().canRequestPackageInstalls()) askInstallPermission();
+            else download(pkg, a.optString("apk_url"));
         });
         return b;
     }
 
     void askInstallPermission() {
-        Toast.makeText(this, "Allow Quest Store to install apps, then come back", Toast.LENGTH_LONG).show();
+        toast("Allow Metalud to install apps, then come back");
         startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
     }
 
+    // Run now, and again whenever download progress changes.
+    void live(Runnable r) { liveLabels.add(r); r.run(); }
+
     void setProgress(String pkg, String p) {
         if (p == null) progress.remove(pkg); else progress.put(pkg, p);
-        render();
+        for (Runnable r : liveLabels) r.run();
     }
 
     void download(String pkg, String url) {
@@ -396,11 +625,11 @@ public class MainActivity extends Activity {
                     s.commit(pend.getIntentSender());
                 }
                 // Clear the "Installing..." label after a while; onResume refreshes the real state.
-                ui.postDelayed(() -> { progress.remove(pkg); render(); }, 15000);
+                ui.postDelayed(() -> { setProgress(pkg, null); render(true); }, 15000);
             } catch (Exception e) {
                 ui.post(() -> {
                     setProgress(pkg, null);
-                    Toast.makeText(this, "Download failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                    toast("Download failed: " + e.getMessage());
                 });
             }
         });
@@ -462,69 +691,33 @@ public class MainActivity extends Activity {
 
     // ---------- small view helpers ----------
 
-    String deviceLabel(JSONObject a) {
-        switch (a.optString("device", "vr")) {
-            case "phone": return "Phone";
-            case "both": return "VR + Phone";
-            default: return "VR";
-        }
+    // "Games • Shooter", or just "Games" when no genre was given
+    String kind(JSONObject a) {
+        String type = a.optString("category", "game").equals("app") ? "Apps" : "Games";
+        String g = a.optString("genre").trim();
+        return g.isEmpty() ? type : type + " • " + g;
     }
+
+    String meta(JSONObject a) { return "Free • " + kind(a); }
 
     View tab(String label, String key) {
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setGravity(Gravity.CENTER_HORIZONTAL);
-        col.setPadding(dp(16), dp(8), dp(16), 0);
-        boolean on = category.equals(key);
-        TextView t = text(label, 17, on ? GREEN : TEXT2, on);
-        col.addView(t);
-        View bar = new View(this);
-        bar.setBackground(round(on ? GREEN : Color.TRANSPARENT, 2));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(54), dp(3));
-        lp.topMargin = dp(8);
-        col.addView(bar, lp);
-        col.setOnClickListener(v -> { category = key; render(); });
-        return col;
+        boolean on = page.equals(key) && query.isEmpty() && genre == null;
+        TextView t = text(label, 15, on ? DARK : TEXT, true);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(narrow() ? 13 : 18), 0, dp(narrow() ? 13 : 18), 0);
+        t.setLayoutParams(new LinearLayout.LayoutParams(-2, -1));
+        if (on) t.setBackground(round(Color.WHITE, 20));
+        t.setOnClickListener(v -> go(key));
+        return t;
     }
 
-    View chip(String label, String key) {
-        boolean on = device.equals(key);
-        TextView c = text(label, 16, on ? GREEN : TEXT, on);
-        c.setPadding(dp(22), dp(10), dp(22), dp(10));
-        GradientDrawable g = round(on ? GREEN_LIGHT : Color.WHITE, 22);
-        if (!on) g.setStroke(dp(1), LINE);
-        c.setBackground(g);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-        lp.rightMargin = dp(12);
-        c.setLayoutParams(lp);
-        c.setOnClickListener(v -> { device = key; render(); });
-        return c;
-    }
-
-    TextView pill(String label, boolean filled) {
-        TextView b = text(label, 15, filled ? Color.WHITE : GREEN, true);
+    TextView pill(String label) {
+        TextView b = text(label, 15, DARK, true);
         b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(26), dp(9), dp(26), dp(9));
-        GradientDrawable g = round(filled ? GREEN : Color.WHITE, 24);
-        if (!filled) g.setStroke(dp(1), LINE);
-        b.setBackground(g);
+        b.setPadding(dp(28), dp(11), dp(28), dp(11));
+        b.setBackground(round(Color.WHITE, 26));
+        b.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
         return b;
-    }
-
-    TextView heading(String s) {
-        TextView h = text(s, 22, TEXT, false);
-        h.setPadding(0, dp(30), 0, dp(14));
-        return h;
-    }
-
-    ImageView icon(JSONObject a, int sizeDp, int radiusDp) {
-        ImageView iv = new ImageView(this);
-        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        iv.setBackground(round(Color.rgb(236, 238, 240), radiusDp));
-        clip(iv, radiusDp);
-        iv.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
-        loadImage(a.optString("icon_url"), iv);
-        return iv;
     }
 
     TextView text(String s, float sp, int color, boolean bold) {
@@ -534,15 +727,32 @@ public class MainActivity extends Activity {
         t.setTextColor(color);
         t.setTypeface(Typeface.create("sans-serif" + (bold ? "-medium" : ""), Typeface.NORMAL));
         t.setGravity(Gravity.START);
-        t.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
         return t;
+    }
+
+    TextView oneLine(TextView t) { t.setMaxLines(1); t.setEllipsize(TextUtils.TruncateAt.END); return t; }
+
+    // Click, plus a small lift while the controller points at it
+    void tap(View v, Runnable r) {
+        v.setOnClickListener(x -> r.run());
+        v.setOnHoverListener((x, e) -> {
+            boolean out = e.getAction() == MotionEvent.ACTION_HOVER_EXIT;
+            if (out || e.getAction() == MotionEvent.ACTION_HOVER_ENTER)
+                x.animate().scaleX(out ? 1f : 1.03f).scaleY(out ? 1f : 1.03f).setDuration(120).start();
+            return false;
+        });
     }
 
     LinearLayout row() {
         LinearLayout r = new LinearLayout(this);
-        r.setOrientation(LinearLayout.HORIZONTAL);
         r.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         return r;
+    }
+
+    LinearLayout column() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        return c;
     }
 
     GradientDrawable round(int color, int radiusDp) {
@@ -561,14 +771,42 @@ public class MainActivity extends Activity {
         v.setClipToOutline(true);
     }
 
-    void open(JSONObject a) { detail = a; render(); }
+    // Draws the round face (avatar) or the magnifying glass.
+    static class Glyph extends Drawable {
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final boolean face;
+        Glyph(boolean face) { this.face = face; }
+        @Override public void draw(Canvas c) {
+            Rect b = getBounds();
+            float s = b.width(), x = b.left, y = b.top;
+            if (face) {
+                p.setColor(Color.rgb(20, 30, 255));
+                c.drawCircle(x + s / 2, y + s / 2, s / 2, p);
+                for (float ex : new float[]{0.33f, 0.67f}) {
+                    p.setColor(Color.WHITE);
+                    c.drawCircle(x + s * ex, y + s * 0.47f, s * 0.13f, p);
+                    p.setColor(Color.BLACK);
+                    c.drawCircle(x + s * ex, y + s * 0.47f, s * 0.065f, p);
+                }
+            } else {
+                p.setColor(Color.WHITE);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(s * 0.13f);
+                p.setStrokeCap(Paint.Cap.ROUND);
+                c.drawCircle(x + s * 0.42f, y + s * 0.42f, s * 0.33f, p);
+                c.drawLine(x + s * 0.67f, y + s * 0.67f, x + s * 0.92f, y + s * 0.92f, p);
+            }
+        }
+        @Override public void setAlpha(int a) { p.setAlpha(a); }
+        @Override public void setColorFilter(ColorFilter f) { p.setColorFilter(f); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
+    void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+
+    int gutter() { return narrow() ? 16 : 28; }
 
     boolean narrow() { return getResources().getConfiguration().screenWidthDp < 700; }
-
-    static boolean isQuest() {
-        String m = (android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL).toLowerCase();
-        return m.contains("oculus") || m.contains("meta") || m.contains("quest");
-    }
 
     int dp(float v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
 
@@ -581,15 +819,28 @@ public class MainActivity extends Activity {
 
     // ---------- networking ----------
 
+    // Wide art fills the frame; an app with only a square icon gets it centred.
+    void loadArt(JSONObject a, ImageView into, int iconPadDp) {
+        String url = a.optString("banner_url");
+        JSONArray shots = a.optJSONArray("screenshots");
+        if (url.isEmpty() && shots != null) url = shots.optString(0);
+        boolean wide = !url.isEmpty();
+        int pad = wide ? 0 : dp(iconPadDp);
+        into.setPadding(pad, pad, pad, pad);
+        into.setScaleType(wide ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
+        loadImage(wide ? url : a.optString("icon_url"), into);
+    }
+
     void loadImage(String url, ImageView into) {
+        into.setTag(url); // the banner reuses its view, so ignore images that arrive late
         if (url == null || url.isEmpty()) return;
-        Bitmap cached = iconCache.get(url);
+        Bitmap cached = imageCache.get(url);
         if (cached != null) { into.setImageBitmap(cached); return; }
         net.execute(() -> {
             try (InputStream in = open(url).getInputStream()) {
                 Bitmap bm = BitmapFactory.decodeStream(in);
                 if (bm == null) return;
-                ui.post(() -> { iconCache.put(url, bm); into.setImageBitmap(bm); });
+                ui.post(() -> { imageCache.put(url, bm); if (url.equals(into.getTag())) into.setImageBitmap(bm); });
             } catch (Exception ignored) {}
         });
     }
@@ -598,7 +849,7 @@ public class MainActivity extends Activity {
         HttpURLConnection c = (HttpURLConnection) new URL(u).openConnection();
         c.setInstanceFollowRedirects(true);
         c.setConnectTimeout(15000); c.setReadTimeout(30000);
-        c.setRequestProperty("User-Agent", "QuestStore");
+        c.setRequestProperty("User-Agent", "Metalud");
         return c;
     }
 

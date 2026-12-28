@@ -3,53 +3,54 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Quest Store – Publish an app</title>
+<title>Metalud – Publish an app</title>
+<meta name="description" content="Metalud is an unofficial app store for Meta Quest VR headsets. Publish an APK or XAPK here.">
 <style>
-  :root { --green:#01875f; --green-l:#e1f5ec; --text:#202124; --text2:#5f6368; --line:#dadce0; }
+  :root { --green:#31cc46; --text:#fff; --text2:#b0b3ba; --line:#4a4c55; --card:#2c2d31; --field:#1c1c1e; }
   * { box-sizing: border-box; }
-  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--text); background:#f8f9fa; }
-  header { background:#fff; border-bottom:1px solid var(--line); padding:14px 24px; display:flex; align-items:center; gap:12px; }
-  header .logo { width:40px; height:40px; border-radius:10px; background:linear-gradient(135deg,#1ed98b,#0b7a4e);
-    display:grid; place-items:center; color:#fff; font-size:22px; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--text); background:#1c1c1e; color-scheme:dark; }
+  header { background:linear-gradient(90deg,#26388c,#1c1c1e); padding:14px 24px; display:flex; align-items:center; gap:12px; }
+  header .logo { width:40px; height:40px; border-radius:10px; background:linear-gradient(135deg,#3d5bff,#1a1f6b);
+    display:grid; place-items:center; color:#fff; font-size:22px; font-weight:700; }
   header h1 { font-size:22px; font-weight:500; margin:0; }
   main { max-width:860px; padding:24px; }
-  .card { background:#fff; border:1px solid var(--line); border-radius:16px; padding:24px; margin-bottom:20px; }
+  .card { background:var(--card); border-radius:16px; padding:24px; margin-bottom:20px; }
   h2 { font-size:18px; font-weight:500; margin:0 0 16px; }
   label { display:block; font-size:14px; color:var(--text2); margin:16px 0 6px; }
   input[type=text], input[type=password], textarea, select {
-    width:100%; padding:12px 14px; font-size:16px; border:1px solid var(--line); border-radius:10px; font-family:inherit; background:#fff; }
+    width:100%; padding:12px 14px; font-size:16px; border:1px solid var(--line); border-radius:10px; font-family:inherit; color:var(--text); background:var(--field); }
   textarea { min-height:110px; resize:vertical; }
   .row { display:grid; grid-template-columns:1fr 1fr; gap:0 16px; }
   @media (max-width:640px){ .row { grid-template-columns:1fr; } main { padding:12px; } }
-  .drop { border:2px dashed var(--line); border-radius:14px; padding:22px; display:flex; align-items:center; gap:16px; cursor:pointer; background:#fafafa; }
-  .drop:hover { border-color:var(--green); }
-  .drop img { width:72px; height:72px; border-radius:16px; object-fit:cover; background:#eceff1; }
+  .drop { border:2px dashed var(--line); border-radius:14px; padding:22px; display:flex; align-items:center; gap:16px; cursor:pointer; background:var(--field); }
+  .drop:hover { border-color:#fff; }
+  .drop img { width:72px; height:72px; border-radius:16px; object-fit:cover; background:#3a3b41; }
   .drop .big { font-size:16px; font-weight:500; }
   .drop .small { font-size:13px; color:var(--text2); }
   input[type=file] { display:none; }
   .chips { display:flex; gap:10px; flex-wrap:wrap; }
-  .chip { padding:9px 18px; border:1px solid var(--line); border-radius:22px; cursor:pointer; user-select:none; background:#fff; }
-  .chip.on { background:var(--green-l); color:var(--green); border-color:var(--green-l); font-weight:500; }
-  button { background:var(--green); color:#fff; border:0; border-radius:24px; padding:14px 34px; font-size:17px; font-weight:500; cursor:pointer; }
-  button.ghost { background:#fff; color:var(--green); border:1px solid var(--line); padding:9px 20px; font-size:14px; }
+  .chip { padding:9px 18px; border:1px solid var(--line); border-radius:22px; cursor:pointer; user-select:none; }
+  .chip.on { background:#fff; color:#1c1e21; border-color:#fff; font-weight:500; }
+  button { background:#fff; color:#1c1e21; border:0; border-radius:24px; padding:14px 34px; font-size:17px; font-weight:500; cursor:pointer; }
+  button.ghost { background:transparent; color:#fff; border:1px solid var(--line); padding:9px 20px; font-size:14px; }
   button:disabled { opacity:.5; cursor:default; }
-  .bar { height:10px; background:#eceff1; border-radius:6px; overflow:hidden; margin:14px 0 8px; }
+  .bar { height:10px; background:#3a3b41; border-radius:6px; overflow:hidden; margin:14px 0 8px; }
   .bar div { height:100%; width:0; background:var(--green); transition:width .3s; }
   #log { font-size:14px; color:var(--text2); white-space:pre-wrap; }
   .ok { color:var(--green); font-weight:500; }
-  .err { color:#c5221f; }
+  .err { color:#ff8a80; }
   .apps { display:flex; flex-direction:column; gap:12px; }
   .app { display:flex; align-items:center; gap:14px; }
-  .app img { width:52px; height:52px; border-radius:12px; object-fit:cover; background:#eceff1; }
+  .app img { width:52px; height:52px; border-radius:12px; object-fit:cover; background:#3a3b41; }
   .app .meta { font-size:13px; color:var(--text2); }
   .hint { font-size:13px; color:var(--text2); line-height:1.5; }
   .shots { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
   .shots img { height:70px; border-radius:8px; }
-  a { color:var(--green); }
+  a { color:#8ea2ff; }
 </style>
 </head>
 <body>
-<header><div class="logo">🛍</div><h1>Quest Store · Publish an app</h1></header>
+<header><div class="logo">M</div><h1>Metalud · Publish an app</h1></header>
 <main>
 
   <div class="card" id="tokenCard">
@@ -98,18 +99,14 @@
     <label>Description</label>
     <textarea id="description" placeholder="What is it? Game modes, multiplayer, voice chat..."></textarea>
 
-    <label>Works on</label>
-    <div class="chips" data-group="device">
-      <span class="chip on" data-v="vr">🥽 VR</span>
-      <span class="chip" data-v="phone">📱 Phone</span>
-      <span class="chip" data-v="both">Both</span>
-    </div>
-
     <label>Type</label>
     <div class="chips" data-group="category">
       <span class="chip on" data-v="game">Game</span>
       <span class="chip" data-v="app">App</span>
     </div>
+
+    <label>Genre (optional — apps with the same genre share a row)</label>
+    <input type="text" id="genre" placeholder="Shooter">
 
     <label><input type="checkbox" id="featured"> Feature it in the big banner</label>
 
@@ -123,7 +120,7 @@
 
   <div class="card">
     <h2>3. Publish</h2>
-    <button id="publish">Publish to Quest Store</button>
+    <button id="publish">Publish to Metalud</button>
     <div class="bar"><div id="bar"></div></div>
     <div id="log" class="hint">Uploading big APKs takes a few minutes — keep this page open.</div>
   </div>
@@ -140,7 +137,7 @@ const API = `https://api.github.com/repos/${OWNER}/${REPO}`;
 const RAW = `https://raw.githubusercontent.com/${OWNER}/${REPO}/main/catalog.json`;
 const CHUNK = 20 * 1024 * 1024; // APK piece size (GitHub accepts up to ~100MB per piece)
 const $ = id => document.getElementById(id);
-const state = { device: "vr", category: "game" };
+const state = { category: "game" };
 
 // ---- token ----
 const tokenInput = $("token");
@@ -228,7 +225,7 @@ $("publish").onclick = async () => {
 
     const meta = { name: $("name").value.trim(), developer: $("developer").value.trim(),
       tagline: $("tagline").value.trim(), description: $("description").value.trim(),
-      device: state.device, category: state.category, featured: $("featured").checked };
+      genre: $("genre").value.trim(), category: state.category, featured: $("featured").checked };
     add("meta.json", await blob(JSON.stringify(meta, null, 2)));
 
     const images = [];
@@ -258,7 +255,7 @@ $("publish").onclick = async () => {
     const run = await waitForRun(`upload-${id}`);
     setBar(1);
     if (run.conclusion === "success") {
-      log(`Published! ✓ Press Refresh in Quest Store on your headset.`, "ok");
+      log(`Published! ✓ Reopen Metalud on your headset to see it.`, "ok");
       setTimeout(loadApps, 4000);
     } else {
       log(`GitHub couldn't publish it (${run.conclusion}). <a href="${run.html_url}" target="_blank">See what went wrong</a>`, "err");
@@ -292,10 +289,9 @@ async function loadApps() {
     if (!cat.apps.length) el.textContent = "No apps yet.";
     for (const a of cat.apps) {
       const d = document.createElement("div"); d.className = "app";
-      const dev = { vr: "VR", phone: "Phone", both: "VR + Phone" }[a.device || "vr"];
       d.innerHTML = `<img src="${a.icon_url || ""}" alt=""><div><div></div><div class="meta"></div></div>`;
       d.querySelector("div > div").textContent = a.name;
-      d.querySelector(".meta").textContent = `${dev} · ${a.category || "game"} · v${a.version_name || "?"}${a.developer ? " · " + a.developer : ""}`;
+      d.querySelector(".meta").textContent = `${a.category || "game"}${a.genre ? " · " + a.genre : ""} · v${a.version_name || "?"}${a.developer ? " · " + a.developer : ""}`;
       el.append(d);
     }
   } catch { $("apps").textContent = "Couldn't load the catalog."; }

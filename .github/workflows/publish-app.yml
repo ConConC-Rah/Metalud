@@ -74,7 +74,7 @@ jobs:
             $m[0] as $m |
             { name: (if ($m.name // "") == "" then $label else $m.name end),
               package: $pkg, developer: ($m.developer // ""), tagline: ($m.tagline // ""),
-              description: ($m.description // ""), device: ($m.device // "vr"), category: ($m.category // "game"),
+              description: ($m.description // ""), genre: ($m.genre // ""), category: ($m.category // "game"),
               featured: ($m.featured // false), version_code: $vc, version_name: $vn,
               apk_url: $apk, format: $format }
             + (if $icon != "" then {icon_url: $icon} else {} end)

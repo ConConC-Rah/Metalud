@@ -1,6 +1,6 @@
-# Quest Store
+# Metalud
 
-A store for Meta Quest (and phones) that reads `catalog.json` from this repo.
+Metalud is an unofficial app store for Meta Quest VR headsets. It reads `catalog.json` from this repo.
 The store updates itself automatically when a new build is published.
 
 ## Add an app
@@ -10,16 +10,18 @@ The store updates itself automatically when a new build is published.
 ```json
 { "name": "My App", "package": "com.example.myapp", "developer": "Me",
   "tagline": "Short headline for the banner", "description": "...",
-  "device": "vr", "category": "game", "featured": false,
+  "category": "game", "genre": "Shooter", "badge": "", "featured": false,
   "version_code": 1, "version_name": "1.0",
   "icon_url": "https://raw.githubusercontent.com/ConConC-Rah/quest-store/main/icons/myapp.png",
   "banner_url": "", "screenshots": [],
   "apk_url": "https://github.com/ConConC-Rah/quest-store/releases/download/<tag>/MyApp.apk" }
 ```
-- `device`: `vr`, `phone` or `both`
 - `category`: `game` or `app`
+- `genre`: optional. Apps that share a genre get their own row on Home.
+- `badge`: optional short label on the card, such as `New and hot`
+- `banner_url`: wide art for the banner and cards. Without it the first screenshot is used, then the icon.
 - `package` and `version_code` must match the APK. Raise `version_code` to push an update.
 
 ## Updating the store itself
-Push code to `main`. Actions builds `QuestStore.apk`, releases it, and bumps `store.version_code`
+Push code to `main`. Actions builds `Metalud.apk`, releases it, and bumps `store.version_code`
 in the catalog, so every installed store updates itself next time it opens.
