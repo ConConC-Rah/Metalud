@@ -56,10 +56,10 @@
   <div class="card" id="tokenCard">
     <h2>1. Connect GitHub</h2>
     <p class="hint">
-      This page needs a GitHub key that lets it add files to your <b>quest-store</b> repo.
+      This page needs a GitHub key that lets it add files to your <b>Metalud</b> repo.
       You only do this once per device — it's saved in this browser.<br>
       Make one here: <a href="https://github.com/settings/personal-access-tokens/new" target="_blank">github.com → new fine-grained token</a>.
-      Under <b>Repository access</b> pick <b>Only select repositories → quest-store</b>, then under
+      Under <b>Repository access</b> pick <b>Only select repositories → Metalud</b>, then under
       <b>Permissions</b> set <b>Contents</b> and <b>Actions</b> to <b>Read and write</b>. Generate it and paste it below.
     </p>
     <label>GitHub key</label>
@@ -81,7 +81,7 @@
     </div>
     <input type="file" id="apk" accept=".apk,.xapk,application/vnd.android.package-archive,application/octet-stream">
 
-    <label>Logo / icon (square PNG or JPG — optional, otherwise taken from the APK)</label>
+    <label>Logo / icon (square PNG or JPG — optional, otherwise the APK's own logo is used)</label>
     <div class="drop" id="iconDrop">
       <img id="iconPreview" alt="">
       <div><div class="big">Tap to choose a logo</div><div class="small">512×512 looks best</div></div>
@@ -110,7 +110,7 @@
 
     <label><input type="checkbox" id="featured"> Feature it in the big banner</label>
 
-    <label>Banner image (wide, optional)</label>
+    <label>Banner image (wide, optional — without one, the logo is shown on a blurred background)</label>
     <input type="file" id="banner" accept="image/*" style="display:block">
 
     <label>Screenshots (optional, up to 6)</label>
@@ -132,7 +132,7 @@
 </main>
 
 <script>
-const OWNER = "ConConC-Rah", REPO = "quest-store";
+const OWNER = "ConConC-Rah", REPO = "Metalud";
 const API = `https://api.github.com/repos/${OWNER}/${REPO}`;
 const RAW = `https://raw.githubusercontent.com/${OWNER}/${REPO}/main/catalog.json`;
 const CHUNK = 20 * 1024 * 1024; // APK piece size (GitHub accepts up to ~100MB per piece)
@@ -154,7 +154,7 @@ $("saveToken").onclick = async () => {
     if (repo.permissions && repo.permissions.push)
       $("tokenStatus").innerHTML = '<span class="ok">Connected ✓ (can publish)</span>';
     else
-      $("tokenStatus").innerHTML = '<span class="err">Key works but can\'t write. Edit the key on GitHub: pick the quest-store repo and set Contents to "Read and write".</span>';
+      $("tokenStatus").innerHTML = '<span class="err">Key works but can\'t write. Edit the key on GitHub: pick the Metalud repo and set Contents to "Read and write".</span>';
   }
   catch (e) { $("tokenStatus").innerHTML = '<span class="err">That key doesn\'t work: ' + e.message + '</span>'; }
 };

@@ -12,14 +12,14 @@ The store updates itself automatically when a new build is published.
   "tagline": "Short headline for the banner", "description": "...",
   "category": "game", "genre": "Shooter", "badge": "", "featured": false,
   "version_code": 1, "version_name": "1.0",
-  "icon_url": "https://raw.githubusercontent.com/ConConC-Rah/quest-store/main/icons/myapp.png",
+  "icon_url": "https://raw.githubusercontent.com/ConConC-Rah/Metalud/main/icons/myapp.png",
   "banner_url": "", "screenshots": [],
-  "apk_url": "https://github.com/ConConC-Rah/quest-store/releases/download/<tag>/MyApp.apk" }
+  "apk_url": "https://github.com/ConConC-Rah/Metalud/releases/download/<tag>/MyApp.apk" }
 ```
 - `category`: `game` or `app`
 - `genre`: optional. Apps that share a genre get their own row on Home.
 - `badge`: optional short label on the card, such as `New and hot`
-- `banner_url`: wide art for the banner and cards. Without it the first screenshot is used, then the icon.
+- `banner_url`: wide art for the banner and cards. Without it the first screenshot is used, then the icon on a blurred copy of itself.
 - `package` and `version_code` must match the APK. Raise `version_code` to push an update.
 
 ## Updating the store itself

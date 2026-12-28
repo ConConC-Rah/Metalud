@@ -40,7 +40,7 @@ import java.util.concurrent.Executors;
 public class MainActivity extends Activity {
     // The store reads this file. Edit it on GitHub and the store updates.
     static final String CATALOG_URL =
-        "https://raw.githubusercontent.com/ConConC-Rah/quest-store/main/catalog.json";
+        "https://raw.githubusercontent.com/ConConC-Rah/Metalud/main/catalog.json";
 
     static final String OLD_STORE = "com.conconc.queststore";
 
@@ -376,7 +376,7 @@ public class MainActivity extends Activity {
             sub.setText((tag.isEmpty() ? "" : tag + "\n") + meta(a));
             tap(button, () -> open(a));
             art.setImageDrawable(null);
-            loadArt(a, art, 48);
+            loadArt(a, art);
             art.setAlpha(0f);
             art.animate().alpha(1f).setDuration(400).start();
             dots.removeAllViews();
@@ -483,7 +483,7 @@ public class MainActivity extends Activity {
         pic.setBackground(round(CARD, 12));
         clip(pic, 12);
         ImageView iv = new ImageView(this);
-        loadArt(a, iv, 14);
+        loadArt(a, iv);
         pic.addView(iv, new FrameLayout.LayoutParams(-1, -1));
         String badge = needsUpdate(a) ? "Update" : a.optString("badge");
         if (!badge.isEmpty()) {
@@ -523,7 +523,7 @@ public class MainActivity extends Activity {
         pic.setBackground(round(CARD, 16));
         clip(pic, 16);
         ImageView iv = new ImageView(this);
-        loadArt(a, iv, 24);
+        loadArt(a, iv);
         pic.addView(iv, new FrameLayout.LayoutParams(-1, -1));
         head.addView(pic, new LinearLayout.LayoutParams(dp(narrow() ? 288 : 384), dp(narrow() ? 162 : 216)));
 
@@ -554,7 +554,7 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(368), dp(207));
                 lp.rightMargin = dp(16);
                 r.addView(s, lp);
-                loadImage(shots.optString(i), s);
+                loadImage(shots.optString(i), s, false);
             }
             hs.addView(r);
             content.addView(hs);
@@ -839,30 +839,53 @@ public class MainActivity extends Activity {
 
     // ---------- networking ----------
 
-    // Wide art fills the frame; an app with only a square icon gets it centred.
-    void loadArt(JSONObject a, ImageView into, int iconPadDp) {
+    // Wide art fills the frame. An app with only a logo gets the logo over a blurred copy of itself.
+    void loadArt(JSONObject a, ImageView into) {
         String url = a.optString("banner_url");
         JSONArray shots = a.optJSONArray("screenshots");
         if (url.isEmpty() && shots != null) url = shots.optString(0);
-        boolean wide = !url.isEmpty();
-        int pad = wide ? 0 : dp(iconPadDp);
-        into.setPadding(pad, pad, pad, pad);
-        into.setScaleType(wide ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
-        loadImage(wide ? url : a.optString("icon_url"), into);
+        into.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        if (url.isEmpty()) loadImage(a.optString("icon_url"), into, true);
+        else loadImage(url, into, false);
     }
 
-    void loadImage(String url, ImageView into) {
-        into.setTag(url); // the banner reuses its view, so ignore images that arrive late
+    void loadImage(String url, ImageView into, boolean blurFill) {
+        String key = (blurFill ? "blur:" : "") + url;
+        into.setTag(key); // the banner reuses its view, so ignore images that arrive late
         if (url == null || url.isEmpty()) return;
-        Bitmap cached = imageCache.get(url);
+        Bitmap cached = imageCache.get(key);
         if (cached != null) { into.setImageBitmap(cached); return; }
         net.execute(() -> {
             try (InputStream in = open(url).getInputStream()) {
-                Bitmap bm = BitmapFactory.decodeStream(in);
-                if (bm == null) return;
-                ui.post(() -> { imageCache.put(url, bm); if (url.equals(into.getTag())) into.setImageBitmap(bm); });
+                Bitmap raw = BitmapFactory.decodeStream(in);
+                if (raw == null) return;
+                Bitmap bm = blurFill ? logoOnBlur(raw) : raw;
+                ui.post(() -> { imageCache.put(key, bm); if (key.equals(into.getTag())) into.setImageBitmap(bm); });
             } catch (Exception ignored) {}
         });
+    }
+
+    static Bitmap logoOnBlur(Bitmap logo) {
+        int w = 960, h = 540;
+        Paint smooth = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+        // Shrink the middle of the logo to a few pixels, then grow it in steps: a cheap, soft blur
+        int cw = logo.getWidth(), ch = Math.max(1, Math.min(logo.getHeight(), cw * h / w));
+        Bitmap b = Bitmap.createBitmap(logo, 0, (logo.getHeight() - ch) / 2, cw, ch);
+        while (b.getWidth() > 30) b = Bitmap.createScaledBitmap(b, Math.max(15, b.getWidth() / 2), Math.max(8, b.getHeight() / 2), true);
+        while (b.getWidth() < w / 2) b = Bitmap.createScaledBitmap(b, b.getWidth() * 2, b.getHeight() * 2, true);
+        Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(out);
+        c.drawColor(CARD);
+        c.drawBitmap(b, null, new Rect(0, 0, w, h), smooth);
+        c.drawColor(Color.argb(70, 0, 0, 0)); // so the logo stands out
+        float size = h * 0.72f, scale = size / Math.max(logo.getWidth(), logo.getHeight());
+        float lw = logo.getWidth() * scale, lh = logo.getHeight() * scale;
+        RectF r = new RectF((w - lw) / 2, (h - lh) / 2, (w + lw) / 2, (h + lh) / 2);
+        Path round = new Path();
+        round.addRoundRect(r, 56, 56, Path.Direction.CW);
+        c.clipPath(round);
+        c.drawBitmap(logo, null, r, smooth);
+        return out;
     }
 
     static HttpURLConnection open(String u) throws IOException {

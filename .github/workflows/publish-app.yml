@@ -50,12 +50,12 @@ jobs:
           mv app.bin "$FILE"
           [ "$FORMAT" = apk ] && BASE="$FILE"
           mkdir -p "staged/icons"
-          # icon: uploaded one, else the biggest PNG icon inside the APK
+          # icon: uploaded one, else the APK's own launcher icon
           ICON=""
           if [ -f "$U/icon" ]; then cp "$U/icon" "staged/icons/$SLUG.png"; ICON="icons/$SLUG.png";
           else
-            P=$(grep -o "application-icon-[0-9]*:'[^']*'" badging.txt | sort -t- -k3 -n | tail -1 | sed "s/.*:'\(.*\)'/\1/")
-            if [ -n "$P" ] && [ "${P##*.}" = "png" ]; then unzip -p "$BASE" "$P" > "staged/icons/$SLUG.png" && ICON="icons/$SLUG.png";
+            pip install -q pillow 2>/dev/null || pip install -q --break-system-packages pillow
+            if python3 main/scripts/apk_icon.py "$AAPT" "$BASE" "staged/icons/$SLUG.png"; then ICON="icons/$SLUG.png";
             elif [ "$FORMAT" = xapk ] && unzip -l "$FILE" | grep -q " icon.png$"; then unzip -p "$FILE" icon.png > "staged/icons/$SLUG.png" && ICON="icons/$SLUG.png"; fi
           fi
           BANNER=""
