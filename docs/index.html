@@ -53,6 +53,11 @@
 <header><div class="logo">M</div><h1>Metalud · Publish an app</h1></header>
 <main>
 
+  <div class="card" id="connected" hidden>
+    <span class="ok">GitHub connected ✓</span> <span class="hint">Your key is saved in this browser.</span>
+    <button class="ghost" id="changeKey" style="margin-left:10px">Change key</button>
+  </div>
+
   <div class="card" id="tokenCard">
     <h2>1. Connect GitHub</h2>
     <p class="hint">
@@ -146,18 +151,23 @@ function showTokenState() {
   $("tokenStatus").textContent = tokenInput.value ? "Key saved on this device." : "No key yet.";
 }
 showTokenState();
-$("saveToken").onclick = async () => {
-  localStorage.setItem("qs_token", tokenInput.value.trim());
+// With a working key saved, step 1 shrinks to one line.
+function showConnected(on) { $("connected").hidden = !on; $("tokenCard").hidden = on; }
+$("changeKey").onclick = () => showConnected(false);
+async function checkToken() {
   $("tokenStatus").textContent = "Checking...";
   try {
     const repo = await gh("GET", "");
-    if (repo.permissions && repo.permissions.push)
+    if (repo.permissions && repo.permissions.push) {
       $("tokenStatus").innerHTML = '<span class="ok">Connected ✓ (can publish)</span>';
-    else
+      showConnected(true);
+    } else
       $("tokenStatus").innerHTML = '<span class="err">Key works but can\'t write. Edit the key on GitHub: pick the Metalud repo and set Contents to "Read and write".</span>';
   }
   catch (e) { $("tokenStatus").innerHTML = '<span class="err">That key doesn\'t work: ' + e.message + '</span>'; }
-};
+}
+$("saveToken").onclick = () => { localStorage.setItem("qs_token", tokenInput.value.trim()); checkToken(); };
+if (tokenInput.value) checkToken();
 
 async function gh(method, path, body) {
   const t = localStorage.getItem("qs_token");
