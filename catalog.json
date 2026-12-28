@@ -3,5 +3,19 @@
     "version_code": 10,
     "apk_url": "https://github.com/ConConC-Rah/quest-store/releases/download/build-10/Metalud.apk"
   },
-  "apps": []
+  "apps": [
+    {
+      "name": "Metalud",
+      "package": "com.conconc.metalud",
+      "developer": "ConConC",
+      "tagline": "The new store is here. Install it to keep getting apps.",
+      "description": "Metalud is now its own app. Install it, open it, and it will offer to remove this old store.",
+      "category": "app",
+      "featured": true,
+      "version_code": 11,
+      "version_name": "1.11",
+      "icon_url": "https://raw.githubusercontent.com/ConConC-Rah/Metalud/main/icons/metalud.png",
+      "apk_url": "https://github.com/ConConC-Rah/Metalud/releases/download/build-11/Metalud.apk"
+    }
+  ]
 }
