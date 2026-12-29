@@ -3,311 +3,79 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Metalud – Publish an app</title>
-<meta name="description" content="Metalud is an unofficial app store for Meta Quest VR headsets. Publish an APK or XAPK here.">
+<meta name="description" content="Discover and download games and apps for Meta Quest on Metalud.">
+<title>Metalud – VR Store</title>
 <style>
-  :root { --green:#31cc46; --text:#fff; --text2:#b0b3ba; --line:#4a4c55; --card:#2c2d31; --field:#1c1c1e; }
-  * { box-sizing: border-box; }
-  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--text); background:#1c1c1e; color-scheme:dark; }
-  header { background:linear-gradient(90deg,#26388c,#1c1c1e); padding:14px 24px; display:flex; align-items:center; gap:12px; }
-  header .logo { width:40px; height:40px; border-radius:10px; background:linear-gradient(135deg,#3d5bff,#1a1f6b);
-    display:grid; place-items:center; color:#fff; font-size:22px; font-weight:700; }
-  header h1 { font-size:22px; font-weight:500; margin:0; }
-  main { max-width:860px; padding:24px; }
-  .card { background:var(--card); border-radius:16px; padding:24px; margin-bottom:20px; }
-  h2 { font-size:18px; font-weight:500; margin:0 0 16px; }
-  label { display:block; font-size:14px; color:var(--text2); margin:16px 0 6px; }
-  input[type=text], input[type=password], textarea, select {
-    width:100%; padding:12px 14px; font-size:16px; border:1px solid var(--line); border-radius:10px; font-family:inherit; color:var(--text); background:var(--field); }
-  textarea { min-height:110px; resize:vertical; }
-  .row { display:grid; grid-template-columns:1fr 1fr; gap:0 16px; }
-  @media (max-width:640px){ .row { grid-template-columns:1fr; } main { padding:12px; } }
-  .drop { border:2px dashed var(--line); border-radius:14px; padding:22px; display:flex; align-items:center; gap:16px; cursor:pointer; background:var(--field); }
-  .drop:hover { border-color:#fff; }
-  .drop img { width:72px; height:72px; border-radius:16px; object-fit:cover; background:#3a3b41; }
-  .drop .big { font-size:16px; font-weight:500; }
-  .drop .small { font-size:13px; color:var(--text2); }
-  input[type=file] { display:none; }
-  .chips { display:flex; gap:10px; flex-wrap:wrap; }
-  .chip { padding:9px 18px; border:1px solid var(--line); border-radius:22px; cursor:pointer; user-select:none; }
-  .chip.on { background:#fff; color:#1c1e21; border-color:#fff; font-weight:500; }
-  button { background:#fff; color:#1c1e21; border:0; border-radius:24px; padding:14px 34px; font-size:17px; font-weight:500; cursor:pointer; }
-  button.ghost { background:transparent; color:#fff; border:1px solid var(--line); padding:9px 20px; font-size:14px; }
-  button:disabled { opacity:.5; cursor:default; }
-  .bar { height:10px; background:#3a3b41; border-radius:6px; overflow:hidden; margin:14px 0 8px; }
-  .bar div { height:100%; width:0; background:var(--green); transition:width .3s; }
-  #log { font-size:14px; color:var(--text2); white-space:pre-wrap; }
-  .ok { color:var(--green); font-weight:500; }
-  .err { color:#ff8a80; }
-  .apps { display:flex; flex-direction:column; gap:12px; }
-  .app { display:flex; align-items:center; gap:14px; }
-  .app img { width:52px; height:52px; border-radius:12px; object-fit:cover; background:#3a3b41; }
-  .app .meta { font-size:13px; color:var(--text2); }
-  .hint { font-size:13px; color:var(--text2); line-height:1.5; }
-  .shots { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
-  .shots img { height:70px; border-radius:8px; }
-  a { color:#8ea2ff; }
+:root{color-scheme:dark;--bg:#1c1c1e;--card:#2c2d31;--text:#fff;--muted:#b0b3ba;--line:#4a4c55;--accent:#8ea2ff;--green:#31cc46}
+[hidden]{display:none!important} *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:inherit;text-decoration:none} button,input{font:inherit} header{display:flex;align-items:center;gap:12px;padding:14px max(24px,calc((100% - 1180px)/2));background:linear-gradient(90deg,#26388c,#1c1c1e);border-bottom:1px solid #363843;position:sticky;top:0;z-index:10}
+.logo{width:40px;height:40px;flex-shrink:0;border-radius:10px;display:grid;place-items:center;background:linear-gradient(135deg,#3d5bff,#1a1f6b);font-size:22px;font-weight:700}
+.brand{font-size:22px;font-weight:600;flex:1}.pill{display:inline-flex;align-items:center;justify-content:center;padding:10px 20px;border-radius:24px;border:1px solid var(--line);font-weight:600;gap:7px;cursor:pointer;background:transparent;color:#fff;white-space:nowrap}.primary{background:#fff;color:#1c1e21;border-color:#fff}.pill:hover{filter:brightness(.9)} .pill:focus-visible,a:focus-visible,input:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+main{max-width:1228px;margin:auto;padding:32px 24px 56px}.hero{border-radius:22px;background:linear-gradient(115deg,#26388c,#2c2d31 65%);padding:32px;margin-bottom:28px;display:flex;flex-wrap:wrap;align-items:center;gap:24px}.hero-copy{flex:1;min-width:220px}.eyebrow{text-transform:uppercase;letter-spacing:.14em;font-size:12px;font-weight:700;color:#bdcaff}h1{font-size:clamp(30px,5vw,48px);line-height:1.08;margin:10px 0}h2{font-size:23px;margin:0 0 16px}.hero p{color:#d6d9e9;max-width:640px;line-height:1.5;margin:0}.controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 24px}.search{min-width:200px;flex:1;border:1px solid var(--line);border-radius:12px;background:#25262a;color:#fff;padding:12px 14px}.filters{display:flex;gap:8px;flex-wrap:wrap}.filter{border:1px solid var(--line);border-radius:22px;padding:9px 16px;color:#fff;background:transparent;cursor:pointer}.filter[aria-pressed=true]{color:#1c1c1e;background:#fff;border-color:#fff}
+.status{color:var(--muted);padding:18px 0;line-height:1.5}.section{margin:0 0 30px}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr));gap:18px}.card{display:flex;flex-direction:column;min-width:0;background:var(--card);border-radius:16px;overflow:hidden;border:1px solid #393b42}.art{height:160px;position:relative;overflow:hidden;background:linear-gradient(135deg,#293a8a,#34353d);display:grid;place-items:center}.art-bg{position:absolute;inset:-16px;width:calc(100% + 32px);height:calc(100% + 32px);object-fit:cover;filter:blur(18px) brightness(.6);opacity:.85}.banner{width:100%;height:100%;object-fit:cover;position:absolute;inset:0}.icon{width:82px;height:82px;object-fit:cover;border-radius:17px;position:relative;box-shadow:0 10px 25px #0006}.placeholder{position:relative;font-size:36px;font-weight:800;color:white}.badge{position:absolute;top:12px;left:12px;background:#1a1a23dd;border-radius:12px;padding:5px 10px;font-size:12px}.card-body{padding:18px;display:flex;flex-direction:column;gap:10px;flex:1}.app-name{font-size:21px;line-height:1.2;margin:0;overflow-wrap:anywhere}.meta{font-size:13px;color:var(--muted)}.desc{font-size:14px;line-height:1.5;color:#ddd;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:auto;padding-top:6px}.actions .pill{font-size:14px;padding:9px 14px}.details{color:#ddd}.details summary{cursor:pointer;font-size:14px;color:var(--accent)}.details p{margin:10px 0}.shots{display:flex;overflow-x:auto;gap:7px}.shots img{height:76px;border-radius:8px}.footer{border-top:1px solid var(--line);padding-top:24px;color:var(--muted);font-size:13px;line-height:1.5}.footer a{color:var(--accent)}@media(max-width:540px){header{padding:12px 14px}.brand{font-size:19px}.pill{padding:9px 14px}main{padding:18px 14px 40px}.hero{padding:24px}.controls{gap:10px}.filters{width:100%}.filter{flex:1}.grid{gap:12px}.art{height:175px}}
 </style>
 </head>
 <body>
-<header><div class="logo">M</div><h1>Metalud · Publish an app</h1></header>
+<header><a class="logo" href="./" aria-label="Metalud home">M</a><a class="brand" href="./">Metalud</a><a class="pill primary" href="upload.html">＋ Upload</a></header>
 <main>
-
-  <div class="card" id="connected" hidden>
-    <span class="ok">GitHub connected ✓</span> <span class="hint">Your key is saved in this browser.</span>
-    <button class="ghost" id="changeKey" style="margin-left:10px">Change key</button>
-  </div>
-
-  <div class="card" id="tokenCard">
-    <h2>1. Connect GitHub</h2>
-    <p class="hint">
-      This page needs a GitHub key that lets it add files to your <b>Metalud</b> repo.
-      You only do this once per device — it's saved in this browser.<br>
-      Make one here: <a href="https://github.com/settings/personal-access-tokens/new" target="_blank">github.com → new fine-grained token</a>.
-      Under <b>Repository access</b> pick <b>Only select repositories → Metalud</b>, then under
-      <b>Permissions</b> set <b>Contents</b> and <b>Actions</b> to <b>Read and write</b>. Generate it and paste it below.
-    </p>
-    <label>GitHub key</label>
-    <input type="password" id="token" placeholder="github_pat_..." autocomplete="off">
-    <div style="margin-top:12px; display:flex; gap:10px; align-items:center">
-      <button class="ghost" id="saveToken">Save key</button>
-      <span id="tokenStatus" class="hint"></span>
-    </div>
-  </div>
-
-  <div class="card">
-    <h2>2. App details</h2>
-
-    <label>APK or XAPK file *</label>
-    <div class="drop" id="apkDrop">
-      <img id="apkIcon" alt="">
-      <div><div class="big" id="apkName">Tap to choose an APK or XAPK</div>
-           <div class="small" id="apkSize">Any size. Package name and version are read from the file automatically.</div></div>
-    </div>
-    <input type="file" id="apk" accept=".apk,.xapk,application/vnd.android.package-archive,application/octet-stream">
-
-    <label>Logo / icon (square PNG or JPG — optional, otherwise the APK's own logo is used)</label>
-    <div class="drop" id="iconDrop">
-      <img id="iconPreview" alt="">
-      <div><div class="big">Tap to choose a logo</div><div class="small">512×512 looks best</div></div>
-    </div>
-    <input type="file" id="icon" accept="image/*">
-
-    <div class="row">
-      <div><label>App name (blank = name inside the APK)</label><input type="text" id="name"></div>
-      <div><label>Creator / developer</label><input type="text" id="developer"></div>
-    </div>
-
-    <label>Headline for the banner (short)</label>
-    <input type="text" id="tagline" placeholder="Run. Hide. Survive the monster.">
-
-    <label>Description</label>
-    <textarea id="description" placeholder="What is it? Game modes, multiplayer, voice chat..."></textarea>
-
-    <label>Type</label>
-    <div class="chips" data-group="category">
-      <span class="chip on" data-v="game">Game</span>
-      <span class="chip" data-v="app">App</span>
-    </div>
-
-    <label>Genre (optional — apps with the same genre share a row)</label>
-    <input type="text" id="genre" placeholder="Shooter">
-
-    <label><input type="checkbox" id="featured"> Feature it in the big banner</label>
-
-    <label>Banner image (wide, optional — without one, the logo is shown on a blurred background)</label>
-    <input type="file" id="banner" accept="image/*" style="display:block">
-
-    <label>Screenshots (optional, up to 6)</label>
-    <input type="file" id="shots" accept="image/*" multiple style="display:block">
-    <div class="shots" id="shotPreview"></div>
-  </div>
-
-  <div class="card">
-    <h2>3. Publish</h2>
-    <button id="publish">Publish to Metalud</button>
-    <div class="bar"><div id="bar"></div></div>
-    <div id="log" class="hint">Uploading big APKs takes a few minutes — keep this page open.</div>
-  </div>
-
-  <div class="card">
-    <h2>In the store now</h2>
-    <div class="apps" id="apps">Loading…</div>
-  </div>
+<section class="hero">
+<div class="hero-copy"><div class="eyebrow">The VR store</div><h1>Find your next adventure.</h1><p>Browse games and apps from the Metalud community. Download available releases for your Meta Quest headset.</p></div>
+<a id="get-store" class="pill primary" hidden>Get Metalud for Quest</a>
+</section>
+<div class="controls"><input class="search" id="search" type="search" placeholder="Search games and apps" aria-label="Search games and apps"><div class="filters" aria-label="Filter by type"><button class="filter" type="button" data-filter="all" aria-pressed="true">All</button><button class="filter" type="button" data-filter="game" aria-pressed="false">Games</button><button class="filter" type="button" data-filter="app" aria-pressed="false">Apps</button></div></div>
+<div id="status" class="status" role="status" aria-live="polite">Loading the store…</div>
+<section class="section" id="featured-section" hidden><h2>Featured</h2><div id="featured" class="grid"></div></section>
+<section class="section" id="catalog-section" hidden><h2>Browse the store</h2><div id="catalog" class="grid"></div></section>
+<footer class="footer">Metalud is an unofficial store for Meta Quest. Downloading an APK does not install it automatically; you may need a compatible sideloading method. <a href="upload.html">Publish an app</a> · <a href="https://github.com/ConConC-Rah/Metalud">GitHub</a></footer>
 </main>
-
 <script>
-const OWNER = "ConConC-Rah", REPO = "Metalud";
-const API = `https://api.github.com/repos/${OWNER}/${REPO}`;
-const RAW = `https://raw.githubusercontent.com/${OWNER}/${REPO}/main/catalog.json`;
-const CHUNK = 20 * 1024 * 1024; // APK piece size (GitHub accepts up to ~100MB per piece)
-const $ = id => document.getElementById(id);
-const state = { category: "game" };
-
-// ---- token ----
-const tokenInput = $("token");
-tokenInput.value = localStorage.getItem("qs_token") || "";
-function showTokenState() {
-  $("tokenStatus").textContent = tokenInput.value ? "Key saved on this device." : "No key yet.";
-}
-showTokenState();
-// With a working key saved, step 1 shrinks to one line.
-function showConnected(on) { $("connected").hidden = !on; $("tokenCard").hidden = on; }
-$("changeKey").onclick = () => showConnected(false);
-async function checkToken() {
-  $("tokenStatus").textContent = "Checking...";
-  try {
-    const repo = await gh("GET", "");
-    if (repo.permissions && repo.permissions.push) {
-      $("tokenStatus").innerHTML = '<span class="ok">Connected ✓ (can publish)</span>';
-      showConnected(true);
-    } else
-      $("tokenStatus").innerHTML = '<span class="err">Key works but can\'t write. Edit the key on GitHub: pick the Metalud repo and set Contents to "Read and write".</span>';
+const RAW='https://raw.githubusercontent.com/ConConC-Rah/Metalud/main/catalog.json';
+const $=id=>document.getElementById(id);
+let apps=[],filter='all';
+function safeUrl(value){try{const u=new URL(value);return u.protocol==='https:'?u.href:null}catch{return null}}
+function el(tag,cls,text){const node=document.createElement(tag);if(cls)node.className=cls;if(text!=null)node.textContent=text;return node}
+function image(url,cls,alt=''){const node=el('img',cls);node.src=url;node.alt=alt;node.loading='lazy';node.addEventListener('error',()=>node.remove());return node}
+function installLink(a,cls='pill primary'){const url=safeUrl(a.apk_url);if(!url)return null;const link=el('a',cls,'Download '+(String(a.format).toLowerCase()==='xapk'?'XAPK':'APK'));link.href=url;return link}
+function card(a){
+  const root=el('article','card'),art=el('div','art');
+  const banner=safeUrl(a.banner_url)||safeUrl(Array.isArray(a.screenshots)?a.screenshots[0]:null),icon=safeUrl(a.icon_url);
+  if(banner)art.append(image(banner,'banner'));
+  else if(icon){art.append(image(icon,'art-bg'),image(icon,'icon'))}
+  else art.append(el('span','placeholder',String(a.name||'?').slice(0,1).toUpperCase()));
+  if(a.badge)art.append(el('span','badge',a.badge));
+  const body=el('div','card-body');
+  body.append(el('h3','app-name',a.name||'Untitled'),el('div','meta',[a.developer,a.genre||((a.category==='app')?'App':'Game'),a.version_name?'v'+a.version_name:''].filter(Boolean).join(' · ')));
+  if(a.tagline)body.append(el('p','desc',a.tagline));
+  if(a.description||(Array.isArray(a.screenshots)&&a.screenshots.length)){
+    const details=el('details','details');details.append(el('summary','', 'About this app'));
+    if(a.description)details.append(el('p','desc',a.description));
+    if(Array.isArray(a.screenshots)){const shots=el('div','shots');for(const url of a.screenshots.map(safeUrl).filter(Boolean))shots.append(image(url,'','App screenshot'));if(shots.childElementCount)details.append(shots)}
+    body.append(details);
   }
-  catch (e) { $("tokenStatus").innerHTML = '<span class="err">That key doesn\'t work: ' + e.message + '</span>'; }
+  const actions=el('div','actions'),link=installLink(a);if(link)actions.append(link);else actions.append(el('span','meta','Download unavailable'));
+  body.append(actions);root.append(art,body);return root;
 }
-$("saveToken").onclick = () => { localStorage.setItem("qs_token", tokenInput.value.trim()); checkToken(); };
-if (tokenInput.value) checkToken();
-
-async function gh(method, path, body) {
-  const t = localStorage.getItem("qs_token");
-  if (!t) throw new Error("Save your GitHub key first (step 1).");
-  const r = await fetch(API + path, {
-    method, headers: { Authorization: "Bearer " + t, Accept: "application/vnd.github+json",
-                       "Content-Type": "application/json" },
-    body: body ? JSON.stringify(body) : undefined });
-  if (!r.ok) throw new Error(`GitHub said ${r.status}: ${(await r.text()).slice(0, 200)}`);
-  return r.status === 204 ? null : r.json();
+function render(){
+  const q=$('search').value.trim().toLowerCase(),matches=apps.filter(a=>(filter==='all'||(a.category||'game')===filter)&&[a.name,a.developer,a.genre,a.tagline,a.description].some(s=>String(s||'').toLowerCase().includes(q)));
+  const featured=filter==='all'&&!q?matches.filter(a=>a.featured):[];
+  $('featured').replaceChildren(...featured.map(card));
+  $('featured-section').hidden=!featured.length;
+  $('catalog').replaceChildren(...matches.map(card));
+  $('catalog-section').hidden=!matches.length;
+  $('status').textContent=matches.length?(matches.length+' '+(matches.length===1?'result':'results')):(q?'No matching apps. Try another search.':'No apps in this category yet.');
 }
-
-// ---- chips ----
-document.querySelectorAll(".chips").forEach(g => g.addEventListener("click", e => {
-  const c = e.target.closest(".chip"); if (!c) return;
-  g.querySelectorAll(".chip").forEach(x => x.classList.toggle("on", x === c));
-  state[g.dataset.group] = c.dataset.v;
-}));
-
-// ---- file pickers ----
-$("apkDrop").onclick = () => $("apk").click();
-$("iconDrop").onclick = () => $("icon").click();
-$("apk").onchange = () => {
-  const f = $("apk").files[0]; if (!f) return;
-  $("apkName").textContent = f.name;
-  $("apkSize").textContent = (f.size / 1048576).toFixed(1) + " MB";
-  if (!$("name").value) $("name").placeholder = f.name.replace(/\.apk$/i, "");
-};
-$("icon").onchange = () => { const f = $("icon").files[0]; if (f) { $("iconPreview").src = URL.createObjectURL(f); $("apkIcon").src = $("iconPreview").src; } };
-$("shots").onchange = () => {
-  $("shotPreview").innerHTML = "";
-  [...$("shots").files].slice(0, 6).forEach(f => { const i = new Image(); i.src = URL.createObjectURL(f); $("shotPreview").append(i); });
-};
-
-// ---- publish ----
-const log = (m, cls) => { $("log").innerHTML = cls ? `<span class="${cls}">${m}</span>` : m; };
-const setBar = p => $("bar").style.width = Math.round(p * 100) + "%";
-
-function toBase64(blob) {
-  return new Promise((res, rej) => {
-    const fr = new FileReader();
-    fr.onload = () => res(fr.result.slice(fr.result.indexOf(",") + 1));
-    fr.onerror = () => rej(fr.error);
-    fr.readAsDataURL(blob);
-  });
+$('search').addEventListener('input',render);
+document.querySelectorAll('[data-filter]').forEach(button=>button.addEventListener('click',()=>{filter=button.dataset.filter;document.querySelectorAll('[data-filter]').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));render()}));
+async function load(){
+  try{
+    const response=await fetch(RAW+'?t='+Date.now(),{cache:'no-store'});if(!response.ok)throw Error('Catalog unavailable');
+    const catalog=await response.json();if(!Array.isArray(catalog.apps))throw Error('Invalid catalog');
+    const own=catalog.apps.find(a=>a.package==='com.conconc.metalud');
+    if(own){const url=safeUrl(own.apk_url);if(url){$('get-store').href=url;$('get-store').hidden=false;}}
+    apps=catalog.apps.filter(a=>a&&a.package!=='com.conconc.metalud');render();
+  }catch{ $('status').textContent='Could not load the store. Please refresh to try again.'; }
 }
-async function blob(data, isB64) {
-  const content = isB64 ? data : btoa(unescape(encodeURIComponent(data)));
-  for (let attempt = 1; ; attempt++) {
-    try { return (await gh("POST", "/git/blobs", { content, encoding: "base64" })).sha; }
-    catch (e) { if (attempt >= 3) throw e; await new Promise(r => setTimeout(r, 3000 * attempt)); }
-  }
-}
-
-$("publish").onclick = async () => {
-  const apk = $("apk").files[0];
-  if (!apk) return log("Choose an APK or XAPK first.", "err");
-  if (!/\.x?apk$/i.test(apk.name)) return log("Pick an .apk or .xapk file.", "err");
-  $("publish").disabled = true; setBar(0);
-  try {
-    const id = Date.now().toString(36);
-    const dir = `uploads/${id}`;
-    const tree = [];
-    const add = (path, sha) => tree.push({ path: `${dir}/${path}`, mode: "100644", type: "blob", sha });
-
-    const meta = { name: $("name").value.trim(), developer: $("developer").value.trim(),
-      tagline: $("tagline").value.trim(), description: $("description").value.trim(),
-      genre: $("genre").value.trim(), category: state.category, featured: $("featured").checked };
-    add("meta.json", await blob(JSON.stringify(meta, null, 2)));
-
-    const images = [];
-    if ($("icon").files[0]) images.push(["icon", $("icon").files[0]]);
-    if ($("banner").files[0]) images.push(["banner", $("banner").files[0]]);
-    [...$("shots").files].slice(0, 6).forEach((f, i) => images.push([`shot${i}`, f]));
-    for (const [n, f] of images) { log(`Uploading ${n}...`); add(n, await blob(await toBase64(f), true)); }
-
-    const parts = Math.ceil(apk.size / CHUNK);
-    for (let i = 0; i < parts; i++) {
-      log(`Uploading APK: part ${i + 1} of ${parts}...`);
-      const sha = await blob(await toBase64(apk.slice(i * CHUNK, (i + 1) * CHUNK)), true);
-      add(`apk.part${String(i).padStart(3, "0")}`, sha);
-      setBar((i + 1) / parts * 0.8);
-    }
-
-    log("Sending to GitHub...");
-    // Build on top of main so the "Publish app" workflow is part of the pushed commit.
-    const head = await gh("GET", "/git/ref/heads/main");
-    const base = await gh("GET", `/git/commits/${head.object.sha}`);
-    const t = await gh("POST", "/git/trees", { base_tree: base.tree.sha, tree });
-    const c = await gh("POST", "/git/commits", { message: `Upload ${meta.name || apk.name}`, tree: t.sha, parents: [head.object.sha] });
-    await gh("POST", "/git/refs", { ref: `refs/heads/upload-${id}`, sha: c.sha });
-    setBar(0.85);
-
-    log("Uploaded ✓ — GitHub is now creating the release and adding it to the store...");
-    const run = await waitForRun(`upload-${id}`);
-    setBar(1);
-    if (run.conclusion === "success") {
-      log(`Published! ✓ Reopen Metalud on your headset to see it.`, "ok");
-      setTimeout(loadApps, 4000);
-    } else {
-      log(`GitHub couldn't publish it (${run.conclusion}). <a href="${run.html_url}" target="_blank">See what went wrong</a>`, "err");
-    }
-  } catch (e) {
-    log(e.message, "err");
-  } finally {
-    $("publish").disabled = false;
-  }
-};
-
-async function waitForRun(branch) {
-  for (let i = 0; i < 120; i++) {
-    await new Promise(r => setTimeout(r, 5000));
-    let runs;
-    try { runs = await gh("GET", `/actions/runs?branch=${encodeURIComponent(branch)}&per_page=1`); } catch { continue; }
-    const r = runs.workflow_runs[0];
-    if (!r) { log("Waiting for GitHub to start..."); continue; }
-    if (r.status === "completed") return r;
-    log(`GitHub is working on it (${r.status})... about a minute.`);
-    setBar(0.85 + Math.min(i, 24) / 24 * 0.13);
-  }
-  throw new Error("Timed out waiting for GitHub. Check the Actions tab on the repo.");
-}
-
-// ---- current apps ----
-async function loadApps() {
-  try {
-    const cat = await (await fetch(RAW + "?t=" + Date.now())).json();
-    const el = $("apps"); el.innerHTML = "";
-    if (!cat.apps.some(a => a.package !== "com.conconc.metalud")) el.textContent = "No apps yet.";
-    for (const a of cat.apps) {
-      if (a.package === "com.conconc.metalud") continue; // the store itself
-      const d = document.createElement("div"); d.className = "app";
-      d.innerHTML = `<img src="${a.icon_url || ""}" alt=""><div><div class="name"></div><div class="meta"></div></div>`;
-      d.querySelector(".name").textContent = a.name;
-      d.querySelector(".meta").textContent = `${a.category || "game"}${a.genre ? " · " + a.genre : ""} · v${a.version_name || "?"}${a.developer ? " · " + a.developer : ""}`;
-      el.append(d);
-    }
-  } catch { $("apps").textContent = "Couldn't load the catalog."; }
-}
-loadApps();
+load();
 </script>
 </body>
 </html>
