@@ -31,6 +31,21 @@
       "apk_url": "https://github.com/ConConC-Rah/Metalud/releases/download/com-monkeaura-game-v0.8.0-12/MonkeAura.apk",
       "format": "apk",
       "icon_url": "https://raw.githubusercontent.com/ConConC-Rah/Metalud/main/icons/com-monkeaura-game.png"
+    },
+    {
+      "name": "Capuilla",
+      "package": "com.apewar.game",
+      "developer": "iDk",
+      "tagline": "the great capuchin war",
+      "description": "the great capuchin war\n\nWAR MONKEY IS NOT THE OWNER OF THIS GAME !!!!",
+      "genre": "Shooter",
+      "category": "game",
+      "featured": true,
+      "version_code": 68,
+      "version_name": "0.1",
+      "apk_url": "https://github.com/ConConC-Rah/Metalud/releases/download/com-apewar-game-v0.1-68/Capuilla.apk",
+      "format": "apk",
+      "icon_url": "https://raw.githubusercontent.com/ConConC-Rah/Metalud/main/icons/com-apewar-game.png"
     }
   ]
 }
