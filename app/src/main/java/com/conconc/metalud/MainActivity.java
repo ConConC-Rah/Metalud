@@ -28,6 +28,11 @@ import android.view.View;
 import android.view.ViewOutlineProvider;
 import android.view.inputmethod.EditorInfo;
 import android.widget.*;
+import android.webkit.CookieManager;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.*;
@@ -43,6 +48,8 @@ public class MainActivity extends Activity {
         "https://raw.githubusercontent.com/ConConC-Rah/Metalud/main/catalog.json";
 
     static final String OLD_STORE = "com.conconc.queststore";
+    static final String ACCOUNT_ORIGIN = "https://metalud-accounts.connorcross212.workers.dev";
+    static final String ACCOUNT_URL = ACCOUNT_ORIGIN + "/account";
 
     static final int BG = Color.rgb(28, 28, 30);
     static final int CARD = Color.rgb(44, 45, 49);
@@ -214,8 +221,8 @@ public class MainActivity extends Activity {
                                        : new LinearLayout.LayoutParams(dp(170), dp(48)));
         View avatar = new View(this);
         avatar.setBackground(new Glyph(true));
-        avatar.setContentDescription("Your library");
-        tap(avatar, () -> go("library"));
+        avatar.setContentDescription("Metalud account");
+        tap(avatar, this::openAccount);
         LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(dp(46), dp(46));
         al.leftMargin = dp(12);
         right.addView(avatar, al);
@@ -224,6 +231,65 @@ public class MainActivity extends Activity {
         header.addView(right, rl);
         root.addView(header, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
         render(false);
+    }
+
+    // The same first-party account portal used by the website. Credentials are posted
+    // directly to the HTTPS account service; no passwords or external content enter the game.
+    void openAccount() {
+        try {
+            final WebView account = new WebView(this);
+            WebSettings settings = account.getSettings();
+            settings.setJavaScriptEnabled(false);
+            settings.setAllowFileAccess(false);
+            settings.setAllowContentAccess(false);
+            settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+            settings.setDomStorageEnabled(false);
+            CookieManager.getInstance().setAcceptCookie(true);
+            CookieManager.getInstance().setAcceptThirdPartyCookies(account, false);
+            account.setBackgroundColor(BG);
+
+            final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Metalud account")
+                .setView(account)
+                .setNegativeButton("Back to store", (d, which) -> d.dismiss())
+                .create();
+            account.setWebViewClient(new WebViewClient() {
+                @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                    Uri url = request.getUrl();
+                    if ("https".equalsIgnoreCase(url.getScheme())
+                            && "metalud-accounts.connorcross212.workers.dev".equalsIgnoreCase(url.getHost())
+                            && (url.getPort() == -1 || url.getPort() == 443)) {
+                        return false; // only the account service is allowed inside this view
+                    }
+                    if ("https".equalsIgnoreCase(url.getScheme())
+                            && "conconc-rah.github.io".equalsIgnoreCase(url.getHost())
+                            && "/Metalud/".equals(url.getPath())) {
+                        dialog.dismiss();
+                    }
+                    return true;
+                }
+            });
+            dialog.setOnDismissListener(d -> {
+                account.stopLoading();
+                account.destroy();
+            });
+            dialog.show();
+            if (dialog.getWindow() != null) {
+                android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+                dialog.getWindow().setLayout(
+                    Math.min(dp(700), Math.max(dp(280), dm.widthPixels - dp(32))),
+                    Math.min(dp(620), Math.max(dp(280), dm.heightPixels - dp(32))));
+            }
+            account.loadUrl(ACCOUNT_URL);
+        } catch (Exception unavailable) {
+            // Some headset builds do not provide an Android WebView. Open the
+            // same HTTPS portal in the supported system browser in that case.
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(ACCOUNT_URL)));
+            } catch (Exception noBrowser) {
+                toast("Open " + ACCOUNT_URL + " in your Quest browser.");
+            }
+        }
     }
 
     void go(String p) {
