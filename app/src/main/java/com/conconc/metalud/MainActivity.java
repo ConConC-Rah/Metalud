@@ -2,6 +2,7 @@ package com.conconc.metalud;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.app.PendingIntent;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -26,6 +27,9 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewOutlineProvider;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.*;
 import android.webkit.CookieManager;
@@ -233,13 +237,21 @@ public class MainActivity extends Activity {
         render(false);
     }
 
-    // The same first-party account portal used by the website. Credentials are posted
-    // directly to the HTTPS account service; no passwords or external content enter the game.
+    // The same first-party account portal used by the website. All form values
+    // remain in the HTTPS page; the fallback keyboard only sends key presses.
+    boolean isAccountUrl(Uri url) {
+        return url != null && "https".equalsIgnoreCase(url.getScheme())
+            && "metalud-accounts.connorcross212.workers.dev".equalsIgnoreCase(url.getHost())
+            && (url.getPort() == -1 || url.getPort() == 443);
+    }
+
     void openAccount() {
         try {
             final WebView account = new WebView(this);
             WebSettings settings = account.getSettings();
-            settings.setJavaScriptEnabled(false);
+            // Only our locked-down account origin can load here. JavaScript is
+            // needed for the local keyboard fallback; no Java bridge is exposed.
+            settings.setJavaScriptEnabled(true);
             settings.setAllowFileAccess(false);
             settings.setAllowContentAccess(false);
             settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
@@ -247,20 +259,59 @@ public class MainActivity extends Activity {
             CookieManager.getInstance().setAcceptCookie(true);
             CookieManager.getInstance().setAcceptThirdPartyCookies(account, false);
             account.setBackgroundColor(BG);
+            account.setFocusable(true);
+            account.setFocusableInTouchMode(true);
 
-            final AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Metalud account")
-                .setView(account)
-                .setNegativeButton("Back to store", (d, which) -> d.dismiss())
-                .create();
+            // Use a non-floating, full-window dialog so Quest can focus the
+            // WebView and the Android input method can resize its content.
+            final Dialog dialog = new Dialog(this, android.R.style.Theme_Material_NoActionBar);
+            LinearLayout panel = column();
+            panel.setBackgroundColor(BG);
+            LinearLayout header = row();
+            header.setPadding(dp(12), dp(6), dp(12), dp(6));
+            TextView back = keyboardButton("‹ Back to store");
+            header.addView(back, new LinearLayout.LayoutParams(-2, dp(44)));
+            tap(back, dialog::dismiss);
+            TextView title = text("Metalud account", 19, TEXT, true);
+            title.setGravity(Gravity.CENTER);
+            header.addView(title, new LinearLayout.LayoutParams(0, dp(44), 1));
+            TextView toggle = keyboardButton("Hide keyboard");
+            header.addView(toggle, new LinearLayout.LayoutParams(-2, dp(44)));
+            panel.addView(header, new LinearLayout.LayoutParams(-1, -2));
+            panel.addView(account, new LinearLayout.LayoutParams(-1, 0, 1));
+
+            // Quest's system IME is not available on every sideloaded build.
+            // Provide a controller-clickable keyboard that needs no system IME.
+            LinearLayout keys = column();
+            keys.setPadding(dp(12), dp(3), dp(12), dp(6));
+            keys.setBackgroundColor(DARK);
+            panel.addView(keys, new LinearLayout.LayoutParams(-1, -2));
+            boolean[] wanted = {true};
+            boolean[] hasForm = {false};
+            boolean[] systemIme = {false};
+            boolean[] shift = {false};
+            boolean[] symbols = {false};
+            Runnable refresh = () -> {
+                keys.setVisibility(hasForm[0] && wanted[0] && !systemIme[0] ? View.VISIBLE : View.GONE);
+                toggle.setVisibility(hasForm[0] ? View.VISIBLE : View.INVISIBLE);
+                toggle.setText(wanted[0] ? "Hide keyboard" : "Show keyboard");
+            };
+            tap(toggle, () -> { wanted[0] = !wanted[0]; refresh.run(); });
+            fillAccountKeyboard(keys, account, shift, symbols);
+            refresh.run();
+
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                panel.setOnApplyWindowInsetsListener((v, insets) -> {
+                    systemIme[0] = insets.isVisible(WindowInsets.Type.ime());
+                    refresh.run();
+                    return insets;
+                });
+            }
+
             account.setWebViewClient(new WebViewClient() {
                 @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                     Uri url = request.getUrl();
-                    if ("https".equalsIgnoreCase(url.getScheme())
-                            && "metalud-accounts.connorcross212.workers.dev".equalsIgnoreCase(url.getHost())
-                            && (url.getPort() == -1 || url.getPort() == 443)) {
-                        return false; // only the account service is allowed inside this view
-                    }
+                    if (isAccountUrl(url)) return false;
                     if ("https".equalsIgnoreCase(url.getScheme())
                             && "conconc-rah.github.io".equalsIgnoreCase(url.getHost())
                             && "/Metalud/".equals(url.getPath())) {
@@ -268,28 +319,114 @@ public class MainActivity extends Activity {
                     }
                     return true;
                 }
+
+                @Override public void onPageFinished(WebView view, String url) {
+                    if (!isAccountUrl(Uri.parse(url))) return;
+                    view.evaluateJavascript(
+                        "(function(){return location.origin===" + JSONObject.quote(ACCOUNT_ORIGIN)
+                        + "&&!!document.querySelector('input[name=username]')})()",
+                        result -> {
+                            if (!dialog.isShowing() || !url.equals(view.getUrl())) return;
+                            hasForm[0] = "true".equals(result);
+                            wanted[0] = true;
+                            refresh.run();
+                        });
+                }
             });
+            dialog.setContentView(panel);
             dialog.setOnDismissListener(d -> {
                 account.stopLoading();
+                panel.removeView(account);
                 account.destroy();
             });
             dialog.show();
-            if (dialog.getWindow() != null) {
-                android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-                dialog.getWindow().setLayout(
-                    Math.min(dp(700), Math.max(dp(280), dm.widthPixels - dp(32))),
-                    Math.min(dp(620), Math.max(dp(280), dm.heightPixels - dp(32))));
+            Window window = dialog.getWindow();
+            if (window != null) {
+                window.setLayout(WindowManager.LayoutParams.MATCH_PARENT,
+                                 WindowManager.LayoutParams.MATCH_PARENT);
+                window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                                | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+                                | WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                                      | WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED);
+                window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BG));
             }
+            account.requestFocus();
             account.loadUrl(ACCOUNT_URL);
         } catch (Exception unavailable) {
-            // Some headset builds do not provide an Android WebView. Open the
-            // same HTTPS portal in the supported system browser in that case.
+            // If a headset has no Android WebView, use its system browser.
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(ACCOUNT_URL)));
             } catch (Exception noBrowser) {
                 toast("Open " + ACCOUNT_URL + " in your Quest browser.");
             }
         }
+    }
+
+    TextView keyboardButton(String label) {
+        TextView button = text(label, 15, TEXT, true);
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(dp(5), dp(2), dp(5), dp(2));
+        button.setBackground(round(CARD, 8));
+        // Keep the text input focused when clicking keys with a controller.
+        button.setFocusable(false);
+        button.setFocusableInTouchMode(false);
+        return button;
+    }
+
+    void addKeyboardKey(LinearLayout line, String label, float weight, Runnable action) {
+        TextView key = keyboardButton(label);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(37), weight);
+        lp.setMargins(dp(2), dp(2), dp(2), dp(2));
+        line.addView(key, lp);
+        tap(key, action);
+    }
+
+    void fillAccountKeyboard(LinearLayout keys, WebView account, boolean[] shift, boolean[] symbols) {
+        keys.removeAllViews();
+        String[] rows = symbols[0]
+            ? new String[]{"1234567890", "!@#$%^&*()", "-_=+[]{}|", ";:'\",.<>/?\\`~"}
+            : new String[]{"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"};
+        for (String characters : rows) {
+            LinearLayout line = row();
+            for (int i = 0; i < characters.length(); i++) {
+                String character = characters.substring(i, i+1);
+                String key = shift[0] && !symbols[0] ? character.toUpperCase(Locale.ROOT) : character;
+                addKeyboardKey(line, key, 1, () -> accountKey(account, key));
+            }
+            keys.addView(line, new LinearLayout.LayoutParams(-1, -2));
+        }
+        LinearLayout controls = row();
+        addKeyboardKey(controls, shift[0] ? "ABC ↑" : "⇧ Shift", 1.5f, () -> {
+            shift[0] = !shift[0]; symbols[0] = false;
+            fillAccountKeyboard(keys, account, shift, symbols);
+        });
+        addKeyboardKey(controls, symbols[0] ? "ABC" : "!#?", 1.3f, () -> {
+            symbols[0] = !symbols[0];
+            fillAccountKeyboard(keys, account, shift, symbols);
+        });
+        addKeyboardKey(controls, "_", 1, () -> accountKey(account, "_"));
+        addKeyboardKey(controls, "Space", 3, () -> accountKey(account, " "));
+        addKeyboardKey(controls, "⌫", 1.4f, () -> accountKey(account, "BACKSPACE"));
+        addKeyboardKey(controls, "Next field", 1.8f, () -> accountKey(account, "NEXT"));
+        keys.addView(controls, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    void accountKey(WebView account, String key) {
+        String url = account.getUrl();
+        if (url == null || !isAccountUrl(Uri.parse(url))) return;
+        // No password or username is returned to Android or logged. Only edit
+        // one of the two known input elements on our first-party account page.
+        account.evaluateJavascript("(function(k){if(location.origin!==" + JSONObject.quote(ACCOUNT_ORIGIN)
+            + ")return;var u=document.querySelector('input[name=username]'),p=document.querySelector('input[name=password]');"
+            + "if(!u||!p)return;var e=document.activeElement;if(e!==u&&e!==p)e=u;"
+            + "if(k==='NEXT'){(e===u?p:u).focus();return;}e.focus();"
+            + "var a=e.selectionStart,b=e.selectionEnd;if(a===null||b===null)return;"
+            + "if(k==='BACKSPACE'){if(a===b)a=Math.max(0,a-1);e.setRangeText('',a,b,'end');}"
+            + "else{if(e===u&&!/^[A-Za-z0-9_]$/.test(k))return;"
+            + "if(e.maxLength>=0&&e.value.length-(b-a)+k.length>e.maxLength)return;"
+            + "e.setRangeText(k,a,b,'end');}e.dispatchEvent(new Event('input',{bubbles:true}));"
+            + "})(" + JSONObject.quote(key) + ")", null);
     }
 
     void go(String p) {
