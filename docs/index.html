@@ -43,12 +43,12 @@ header>*{pointer-events:auto}
 <nav class="tabs" aria-label="Store navigation"><button class="tab" type="button" data-page="home" aria-pressed="true">Home</button><button class="tab" type="button" data-page="game" aria-pressed="false">Games</button><button class="tab" type="button" data-page="app" aria-pressed="false">Apps</button><button class="tab" type="button" data-page="library" aria-pressed="false">Library</button></nav>
 <div class="right">
 <label class="searchbox"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="6"/><path d="m13 13 5 5"/></svg><input id="search" type="search" placeholder="Search" aria-label="Search games and apps"></label>
-<button id="avatar" class="avatar" type="button" aria-label="Your library"><svg viewBox="0 0 46 46" aria-hidden="true"><circle cx="15.2" cy="21.6" r="6" fill="white"/><circle cx="30.8" cy="21.6" r="6" fill="white"/><circle cx="15.2" cy="21.6" r="3" fill="black"/><circle cx="30.8" cy="21.6" r="3" fill="black"/></svg></button>
+<a id="avatar" class="avatar" href="https://metalud-accounts.connorcross212.workers.dev/account" aria-label="Metalud account" title="Sign in or create account"><svg viewBox="0 0 46 46" aria-hidden="true"><circle cx="15.2" cy="21.6" r="6" fill="white"/><circle cx="30.8" cy="21.6" r="6" fill="white"/><circle cx="15.2" cy="21.6" r="3" fill="black"/><circle cx="30.8" cy="21.6" r="3" fill="black"/></svg></a>
 <a href="upload.html" class="pill upload">Upload</a>
 </div>
 </header>
 <main id="content" aria-live="polite"></main>
-<footer class="store-footer"><span>Metalud · Unofficial Meta Quest store</span><button id="get-store" type="button" class="footer-install" hidden>Install Metalud</button><a href="upload.html">Publish an app</a><a href="https://github.com/ConConC-Rah/Metalud">GitHub</a></footer>
+<footer class="store-footer"><span>Metalud · Unofficial Meta Quest store</span><button id="get-store" type="button" class="footer-install" hidden>Install Metalud</button><a href="https://metalud-accounts.connorcross212.workers.dev/account">Account</a><a href="upload.html">Publish an app</a><a href="https://github.com/ConConC-Rah/Metalud">GitHub</a></footer>
 <dialog id="headset-dialog" aria-labelledby="headset-title"><h2 id="headset-title">Install on Meta Quest</h2><p>Open Metalud in the browser on your Meta Quest headset to install this app.</p><a href="./">conconc-rah.github.io/Metalud/</a><form method="dialog"><button class="pill">OK</button></form></dialog>
 <script>
 const RAW='https://raw.githubusercontent.com/ConConC-Rah/Metalud/main/catalog.json';
@@ -119,7 +119,7 @@ function render(top=false){
 }
 search.addEventListener('input',()=>{detail=null;genre=null;render(true)});
 document.querySelectorAll('[data-page]').forEach(b=>b.addEventListener('click',()=>go(b.dataset.page)));
-$('avatar').addEventListener('click',()=>go('library'));
+
 async function load(){if(loading)return;loading=true;failed=false;render();try{let catalog;for(let attempt=0;attempt<2;attempt++){try{const r=await fetch(RAW+'?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw Error();catalog=await r.json();break}catch(e){if(attempt===1)throw e;await new Promise(resolve=>setTimeout(resolve,700))}}if(!Array.isArray(catalog.apps))throw Error();const own=catalog.apps.find(a=>a&&a.package==='com.conconc.metalud'),url=own&&safeUrl(own.apk_url);if(url){$('get-store').onclick=()=>install(own);$('get-store').hidden=false}apps=catalog.apps.filter(a=>a&&a.package!=='com.conconc.metalud');loaded=true}catch{failed=true}finally{loading=false;render()}}
 load();
 </script>
