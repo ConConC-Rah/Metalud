@@ -5,21 +5,6 @@
   },
   "apps": [
     {
-      "name": "MonkeAura",
-      "package": "com.monkeaura.game",
-      "developer": "BoiledStudios",
-      "tagline": "Run. Hide It dont matter it will find you",
-      "description": "this is MonkeAura a horror vr game with realistic graphics and gore this is not for the weak",
-      "genre": "Horror",
-      "category": "game",
-      "featured": true,
-      "version_code": 12,
-      "version_name": "0.8.0",
-      "apk_url": "https://github.com/ConConC-Rah/Metalud/releases/download/com-monkeaura-game-v0.8.0-12/MonkeAura.apk",
-      "format": "apk",
-      "icon_url": "https://raw.githubusercontent.com/ConConC-Rah/Metalud/main/icons/com-monkeaura-game.png"
-    },
-    {
       "name": "Capuilla",
       "package": "com.apewar.game",
       "developer": "iDk",
@@ -61,6 +46,21 @@
       "version_name": "1.13",
       "icon_url": "https://raw.githubusercontent.com/ConConC-Rah/Metalud/main/icons/metalud.png",
       "apk_url": "https://github.com/ConConC-Rah/Metalud/releases/download/build-13/Metalud.apk"
+    },
+    {
+      "name": "MonkeAura",
+      "package": "com.monkeaura.game",
+      "developer": "BoiledStudios",
+      "tagline": "",
+      "description": "this is MonkeAura a horror vr game with realistic graphics and gore this is not for the weak",
+      "genre": "Horror",
+      "category": "game",
+      "featured": true,
+      "version_code": 13,
+      "version_name": "0.9.0",
+      "apk_url": "https://github.com/ConConC-Rah/Metalud/releases/download/com-monkeaura-game-v0.9.0-13/MonkeAura.apk",
+      "format": "apk",
+      "icon_url": "https://raw.githubusercontent.com/ConConC-Rah/Metalud/main/icons/com-monkeaura-game.png"
     }
   ]
 }
