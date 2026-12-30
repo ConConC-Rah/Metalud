@@ -34,6 +34,8 @@ import android.widget.*;
 import android.webkit.CookieManager;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
+import android.webkit.WebChromeClient;
+import android.webkit.ValueCallback;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import org.json.JSONArray;
@@ -64,6 +66,7 @@ public class MainActivity extends Activity {
     static final int GLASS = Color.argb(215, 74, 76, 88);
     static final long HERO_MS = 7000;
 
+    final ExecutorService accountNet = Executors.newSingleThreadExecutor();
     final ExecutorService net = Executors.newFixedThreadPool(4);
     final Handler ui = new Handler(Looper.getMainLooper());
     final Map<String, Bitmap> imageCache = new HashMap<>();
@@ -73,6 +76,14 @@ public class MainActivity extends Activity {
     List<JSONObject> apps = new ArrayList<>();
     boolean loaded = false, failed = false;
     boolean selfUpdateStarted = false;
+    boolean permissionGate = false, storeBuilt = false, accountBusy = false, queueDialogOpen = false, oldRemovalOffered = false, accountOverlayOpen = false;
+    JSONObject signedIn = null;
+    ImageView accountAvatar;
+    final Set<String> promptedInstalls = new HashSet<>();
+    int accountGeneration = 0;
+    ValueCallback<Uri[]> avatarPicker;
+    final Set<String> clearedPending = new HashSet<>();
+
 
     String page = "home";       // home | game | app | library
     String genre = null;        // set after "See all" on a genre row
@@ -95,14 +106,15 @@ public class MainActivity extends Activity {
         root = new FrameLayout(this);
         root.setBackgroundColor(BG);
         setContentView(root);
-        build();
-        offerOldStoreRemoval();
+        if (!getPackageManager().canRequestPackageInstalls()) showPermissionGate();
+        else { build(); storeBuilt = true; }
     }
 
     // Metalud replaced an app with a different package name, so Android keeps both. Offer once to remove it.
     void offerOldStoreRemoval() {
         SharedPreferences prefs = getPreferences(MODE_PRIVATE);
-        if (installedVersion(OLD_STORE) < 0 || prefs.getBoolean("old_store_asked", false)) return;
+        if (oldRemovalOffered || installedVersion(OLD_STORE) < 0 || prefs.getBoolean("old_store_asked", false)) return;
+        oldRemovalOffered = true;
         new AlertDialog.Builder(this)
             .setTitle("Remove the old store?")
             .setMessage("You're on the new Metalud now. The old Quest Store app isn't needed any more.")
@@ -112,19 +124,43 @@ public class MainActivity extends Activity {
             .show();
     }
 
-    @Override protected void onResume() { super.onResume(); render(true); load(); }
+    @Override protected void onResume() {
+        super.onResume();
+        if (!getPackageManager().canRequestPackageInstalls()) { showPermissionGate(); return; }
+        if (!storeBuilt || permissionGate) { permissionGate = false; build(); storeBuilt = true; }
+        render(true); load(); syncAccount();
+        offerOldStoreRemoval();
+    }
+
+    // Until the user grants Android's own install permission, show only this screen.
+    void showPermissionGate() {
+        stopHero(); permissionGate = true; storeBuilt = false;
+        root.removeAllViews();
+        LinearLayout gate = column();
+        gate.setGravity(Gravity.CENTER);
+        gate.setPadding(dp(32), dp(32), dp(32), dp(32));
+        TextView title = text("Allow sideloading", 29, TEXT, true);
+        title.setGravity(Gravity.CENTER); gate.addView(title);
+        TextView body = text("Metalud needs permission to install games and its own updates. Allow installs from Metalud in Quest settings, then return here.", 16, TEXT2, false);
+        body.setGravity(Gravity.CENTER); body.setPadding(0, dp(14), 0, dp(24)); gate.addView(body);
+        TextView grant = pill("Allow sideloading"); tap(grant, this::askInstallPermission);
+        gate.addView(grant, new LinearLayout.LayoutParams(-2, -2));
+        root.addView(gate, new FrameLayout.LayoutParams(-1, -1));
+    }
 
     @Override protected void onPause() { super.onPause(); stopHero(); }
 
     @Override protected void onDestroy() {
         ui.removeCallbacksAndMessages(null);
+        accountNet.shutdownNow();
         super.onDestroy();
     }
 
     // The window was resized: lay everything out again for the new width.
-    @Override public void onConfigurationChanged(Configuration c) { super.onConfigurationChanged(c); build(); }
+    @Override public void onConfigurationChanged(Configuration c) { super.onConfigurationChanged(c); if (!getPackageManager().canRequestPackageInstalls()) showPermissionGate(); else { permissionGate = false; build(); storeBuilt = true; } }
 
     @Override public void onBackPressed() {
+        if (permissionGate) { super.onBackPressed(); return; }
         if (detail != null) { detail = null; render(false); }
         else if (!query.isEmpty()) search.setText("");
         else if (genre != null) { genre = null; render(false); }
@@ -135,7 +171,10 @@ public class MainActivity extends Activity {
     void load() {
         net.execute(() -> {
             try {
-                JSONObject cat = new JSONObject(readUrl(CATALOG_URL + "?t=" + System.currentTimeMillis()));
+                JSONObject cat;
+                try { cat = new JSONObject(readUrl(ACCOUNT_ORIGIN + "/api/catalog")); }
+                catch (Exception offline) { cat = new JSONObject(readUrl(CATALOG_URL + "?t=" + System.currentTimeMillis())); }
+
                 List<JSONObject> list = new ArrayList<>();
                 JSONArray a = cat.optJSONArray("apps");
                 JSONObject self = null; // Metalud's own entry: not shown, only used to update itself
@@ -144,17 +183,24 @@ public class MainActivity extends Activity {
                     if (o == null) continue;
                     if (getPackageName().equals(o.optString("package"))) self = o; else list.add(o);
                 }
+                // The GitHub release catalog is authoritative for Metalud's own APK.
+                try {
+                    JSONArray live = new JSONObject(readUrl(CATALOG_URL + "?t=" + System.currentTimeMillis())).optJSONArray("apps");
+                    if (live != null) for (int i = 0; i < live.length(); i++) {
+                        JSONObject entry = live.optJSONObject(i);
+                        if (entry != null && getPackageName().equals(entry.optString("package"))) { self = entry; break; }
+                    }
+                } catch (Exception ignored) {}
                 final JSONObject store = self;
                 ui.post(() -> {
                     apps = list; loaded = true; failed = false;
-                    render(true);
-                    if (store != null) maybeSelfUpdate(store);
+                    if (!permissionGate) { render(true); if (store != null) maybeSelfUpdate(store); showPendingInstall(); }
                 });
             } catch (Exception e) {
                 ui.post(() -> {
                     failed = true;
                     if (loaded) toast("Can't reach the store. Check your Wi-Fi.");
-                    render(true);
+                    if (!permissionGate) render(true);
                 });
             }
         });
@@ -222,10 +268,14 @@ public class MainActivity extends Activity {
         });
         right.addView(search, narrow() ? new LinearLayout.LayoutParams(0, dp(48), 1)
                                        : new LinearLayout.LayoutParams(dp(170), dp(48)));
-        View avatar = new View(this);
+        ImageView avatar = new ImageView(this);
         avatar.setBackground(new Glyph(true));
-        avatar.setContentDescription("Metalud account");
-        tap(avatar, this::openAccount);
+        avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        clip(avatar, 23);
+        avatar.setContentDescription("Metalud profile menu");
+        accountAvatar = avatar;
+        tap(avatar, () -> showProfileMenu(avatar));
+        refreshAvatar();
         LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(dp(46), dp(46));
         al.leftMargin = dp(12);
         right.addView(avatar, al);
@@ -244,7 +294,9 @@ public class MainActivity extends Activity {
             && (url.getPort() == -1 || url.getPort() == 443);
     }
 
-    void openAccount() {
+    void openAccount() { openAccount("/account"); }
+
+    void openAccount(String path) {
         try {
             final WebView account = new WebView(this);
             WebSettings settings = account.getSettings();
@@ -294,13 +346,28 @@ public class MainActivity extends Activity {
                 }
 
             });
+            account.setWebChromeClient(new WebChromeClient() {
+                @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                    if (!isAccountUrl(Uri.parse(view.getUrl() == null ? "" : view.getUrl()))) { callback.onReceiveValue(null); return true; }
+                    if (avatarPicker != null) avatarPicker.onReceiveValue(null);
+                    avatarPicker = callback;
+                    Intent choose = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    choose.addCategory(Intent.CATEGORY_OPENABLE); choose.setType("image/*");
+                    try { startActivityForResult(choose, 5150); }
+                    catch (Exception unavailable) { avatarPicker = null; callback.onReceiveValue(null); toast("Use the Metalud website to upload a picture."); }
+                    return true;
+                }
+            });
             dialog.setContentView(panel);
             dialog.setOnDismissListener(d -> {
+                if (avatarPicker != null) { avatarPicker.onReceiveValue(null); avatarPicker = null; }
                 account.stopLoading();
                 panel.removeView(account);
                 account.destroy();
+                accountOverlayOpen = false; signedIn = null; promptedInstalls.clear(); clearedPending.clear(); refreshAvatar(); if (!permissionGate) render(true); syncAccount();
             });
             dialog.show();
+            accountOverlayOpen = true;
             Window window = dialog.getWindow();
             if (window != null) {
                 window.setLayout(WindowManager.LayoutParams.MATCH_PARENT,
@@ -313,15 +380,206 @@ public class MainActivity extends Activity {
                 window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(BG));
             }
             account.requestFocus();
-            account.loadUrl(ACCOUNT_URL);
+            account.loadUrl(ACCOUNT_ORIGIN + path);
         } catch (Exception unavailable) {
             // If a headset has no Android WebView, use its system browser.
             try {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(ACCOUNT_URL)));
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(ACCOUNT_ORIGIN + path)));
             } catch (Exception noBrowser) {
                 toast("Open " + ACCOUNT_URL + " in your Quest browser.");
             }
         }
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == 5150 && avatarPicker != null) {
+            ValueCallback<Uri[]> callback = avatarPicker; avatarPicker = null;
+            callback.onReceiveValue(result == RESULT_OK && data != null && data.getData() != null
+                ? new Uri[]{data.getData()} : null);
+        }
+    }
+
+    void showProfileMenu(View anchor) {
+        PopupMenu menu = new PopupMenu(this, anchor);
+        menu.getMenu().add("Profile");
+        menu.getMenu().add("Settings");
+        if (signedIn == null) menu.getMenu().add("Sign in / Create account");
+        else {
+            menu.getMenu().add("Publish / Manage apps");
+            if (signedIn.optBoolean("admin")) menu.getMenu().add("Manage ownership");
+        }
+        menu.setOnMenuItemClickListener(item -> {
+            switch (item.getTitle().toString()) {
+                case "Profile": go("profile"); break;
+                case "Settings": openAccount("/settings"); break;
+                case "Publish / Manage apps": openPublish(null); break;
+                case "Manage ownership": openAccount("/admin"); break;
+                default: openAccount(); break;
+            }
+            return true;
+        });
+        menu.show();
+    }
+
+    void openPublish(String pkg) {
+        String path = "/publish" + (pkg == null ? "" : "?app=" + Uri.encode(pkg));
+        // The system browser supports choosing local APK files. Sign in to the same Metalud account there.
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(ACCOUNT_ORIGIN + path))); }
+        catch (Exception e) { toast("Open Metalud's publish page in your browser."); }
+    }
+
+    void refreshAvatar() {
+        if (accountAvatar == null) return;
+        accountAvatar.setImageDrawable(null); accountAvatar.setTag("");
+        String url = signedIn == null ? "" : signedIn.optString("avatar_url");
+        if (url.startsWith("https://")) loadImage(url, accountAvatar, false);
+    }
+
+    Set<String> accountSet(String field) {
+        Set<String> out = new LinkedHashSet<>();
+        JSONArray list = signedIn == null ? null : signedIn.optJSONArray(field);
+        if (list != null) for (int i = 0; i < list.length(); i++) out.add(list.optString(i));
+        return out;
+    }
+
+    // CookieManager keeps the same authenticated session as the account WebView.
+    // Send cookies only to the exact HTTPS account origin, never to third-party URLs.
+    JSONObject accountRequest(String path, String cookie, JSONObject body) throws Exception {
+        HttpURLConnection c = open(ACCOUNT_ORIGIN + path);
+        c.setInstanceFollowRedirects(false);
+        if (cookie != null && !cookie.isEmpty()) c.setRequestProperty("Cookie", cookie);
+        if (body != null) {
+            c.setRequestMethod("POST"); c.setDoOutput(true);
+            c.setRequestProperty("Origin", ACCOUNT_ORIGIN);
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            try (OutputStream out = c.getOutputStream()) { out.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
+        }
+        try {
+            int code = c.getResponseCode();
+            if (code == 401) return null;
+            if (code != 200) throw new IOException("Account service HTTP " + code);
+            String setCookie = c.getHeaderField("Set-Cookie");
+            if (setCookie != null) {
+                ui.post(() -> { CookieManager.getInstance().setCookie(ACCOUNT_ORIGIN, setCookie); CookieManager.getInstance().flush(); });
+            }
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(c.getInputStream(), java.nio.charset.StandardCharsets.UTF_8))) {
+                StringBuilder data = new StringBuilder(); String line;
+                while ((line = reader.readLine()) != null) data.append(line);
+                return new JSONObject(data.toString());
+            }
+        } finally { c.disconnect(); }
+    }
+
+    void syncAccount() {
+        if (permissionGate) return;
+        int generation = ++accountGeneration;
+        String cookie = CookieManager.getInstance().getCookie(ACCOUNT_ORIGIN);
+        accountBusy = true;
+        accountNet.execute(() -> {
+            try {
+                final JSONObject data = cookie == null || !cookie.contains("__Host-metalud_session=")
+                    ? null : accountRequest("/api/me", cookie, null);
+                ui.post(() -> {
+                    if (generation != accountGeneration || isFinishing() || isDestroyed()) return;
+                    String previous = signedIn == null ? "" : signedIn.optString("username");
+                    String next = data == null ? "" : data.optString("username");
+                    if (!previous.equals(next)) { promptedInstalls.clear(); clearedPending.clear(); }
+                    signedIn = data; accountBusy = false; refreshAvatar();
+                    if (!permissionGate) { render(true); showPendingInstall(); }
+                });
+            } catch (Exception e) {
+                ui.post(() -> {
+                    if (generation != accountGeneration) return;
+                    accountBusy = false;
+                    if (!permissionGate && page.equals("profile")) render(true);
+                });
+            }
+        });
+    }
+
+    void libraryAction(String action, String pkg, Runnable after) {
+        JSONObject account = signedIn;
+        if (account == null) { if (after != null) after.run(); return; }
+        String cookie = CookieManager.getInstance().getCookie(ACCOUNT_ORIGIN);
+        String csrf = account.optString("csrf");
+        if (cookie == null || csrf.isEmpty()) { toast("Sign in again to sync your library."); return; }
+        // A fresh API response can set a new CSRF cookie before WebView's cookie store flushes.
+        if (!cookie.contains("__Host-metalud_csrf=")) cookie += "; __Host-metalud_csrf=" + csrf;
+        final String requestCookie = cookie;
+        final String accountName = account.optString("username");
+        accountNet.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("action", action); payload.put("package", pkg); payload.put("csrf", csrf);
+                JSONObject result = accountRequest("/api/library", requestCookie, payload);
+                if (result == null || !result.optBoolean("ok")) throw new IOException("Sign in required");
+                ui.post(() -> {
+                    if (signedIn == null || !accountName.equals(signedIn.optString("username")) || isDestroyed()) return;
+                    if (after != null) after.run();
+                    syncAccount();
+                });
+            } catch (Exception e) {
+                ui.post(() -> { toast("Could not sync library. Check Wi-Fi and try again."); });
+            }
+        });
+    }
+
+    void showPendingInstall() {
+        if (permissionGate || !loaded || signedIn == null || queueDialogOpen || accountOverlayOpen || isFinishing() || isDestroyed()) return;
+        if (selfUpdateStarted) return;
+        for (String pkg : accountSet("pending")) {
+            JSONObject target = null;
+            for (JSONObject a : apps) if (pkg.equals(a.optString("package"))) { target = a; break; }
+            if (target == null) continue;
+            final JSONObject app = target;
+            if (installedVersion(pkg) >= app.optInt("version_code", 1)) {
+                if (clearedPending.add(pkg)) libraryAction("dismiss", pkg, null);
+                continue;
+            }
+            if (!promptedInstalls.add(pkg)) continue;
+            queueDialogOpen = true;
+            new AlertDialog.Builder(this)
+                .setTitle("Install " + app.optString("name") + "?")
+                .setMessage("You requested this game on the Metalud website. Install on this headset now?")
+                .setPositiveButton("Install", (dialog, which) -> {
+                    if (!getPackageManager().canRequestPackageInstalls()) askInstallPermission();
+                    else download(pkg, app.optString("apk_url"));
+                })
+                .setNeutralButton("Clear request", (dialog, which) -> libraryAction("dismiss", pkg, null))
+                .setNegativeButton("Later", null)
+                .setOnDismissListener(dialog -> { queueDialogOpen = false; })
+                .show();
+            break;
+        }
+    }
+
+    void renderProfile() {
+        titleBar("Profile");
+        if (signedIn == null) {
+            TextView label = text(accountBusy ? "Loading your account…" : "Sign in to sync your library and publish games.", 17, TEXT2, false);
+            label.setPadding(dp(gutter()), dp(18), dp(gutter()), dp(14));content.addView(label);
+            TextView signIn = pill("Sign in / Create account");tap(signIn, this::openAccount);
+            content.addView(signIn, new LinearLayout.LayoutParams(-2, -2));
+            return;
+        }
+        LinearLayout profile = column(); profile.setPadding(dp(gutter()), dp(12), dp(gutter()), dp(22));
+        ImageView pic = new ImageView(this);pic.setBackground(new Glyph(true));pic.setScaleType(ImageView.ScaleType.CENTER_CROP);clip(pic, 40);
+        profile.addView(pic, new LinearLayout.LayoutParams(dp(80), dp(80)));
+        if (signedIn.optString("avatar_url").startsWith("https://")) loadImage(signedIn.optString("avatar_url"), pic, false);
+        TextView name = text(signedIn.optString("username"), 26, TEXT, true);name.setPadding(0, dp(12), 0, dp(4));profile.addView(name);
+        profile.addView(text(signedIn.optString("bio"), 16, TEXT2, false));
+        LinearLayout controls = row();controls.setPadding(0, dp(12), 0, dp(8));
+        TextView settings = pill("Settings");tap(settings, () -> openAccount("/settings"));controls.addView(settings);
+        TextView publish = pill("Publish");tap(publish, () -> openPublish(null));controls.addView(publish);
+        TextView signOut = pill("Account");tap(signOut, this::openAccount);controls.addView(signOut);profile.addView(controls);
+        content.addView(profile);
+        List<JSONObject> projects = new ArrayList<>(), library = new ArrayList<>();
+        Set<String> owned = accountSet("projects"), saved = accountSet("library");
+        for (JSONObject a : apps) { if (owned.contains(a.optString("package"))) projects.add(a); if (saved.contains(a.optString("package"))) library.add(a); }
+        shelf("Your published apps", projects, null);
+        if (projects.isEmpty()) { TextView empty=text("No published games or apps yet", 15, TEXT2, false);empty.setPadding(dp(gutter()), 0, 0, dp(14));content.addView(empty); }
+        shelf("Your library", library, () -> go("library"));
     }
 
     void go(String p) {
@@ -335,6 +593,7 @@ public class MainActivity extends Activity {
     // ---------- pages ----------
 
     void render(boolean keepScroll) {
+        if (permissionGate || scroll == null || content == null) return;
         int y = keepScroll ? scroll.getScrollY() : 0;
         stopHero();
         liveLabels.clear();
@@ -348,6 +607,7 @@ public class MainActivity extends Activity {
 
         if (detail != null) renderDetail(detail);
         else if (!query.isEmpty()) renderSearch();
+        else if (page.equals("profile")) renderProfile();
         else if (page.equals("home") && genre == null) renderHome();
         else renderList();
 
@@ -384,9 +644,11 @@ public class MainActivity extends Activity {
             title = genre; empty = "Nothing here yet";
             for (JSONObject a : apps) if (a.optString("genre").trim().equals(genre)) shown.add(a);
         } else if (page.equals("library")) {
-            title = "Library"; empty = "Nothing installed from Metalud yet";
-            for (JSONObject a : apps) if (needsUpdate(a)) shown.add(a);
-            for (JSONObject a : apps) if (installedVersion(a.optString("package")) >= 0 && !needsUpdate(a)) shown.add(a);
+            title = "Library"; empty = signedIn == null ? "Sign in to sync your library across headsets" : "Your library is empty";
+            Set<String> saved = accountSet("library");
+            for (JSONObject a : apps) if ((signedIn == null && installedVersion(a.optString("package")) >= 0) || saved.contains(a.optString("package"))) {
+                if (needsUpdate(a)) shown.add(0, a); else shown.add(a);
+            }
         } else {
             boolean games = page.equals("game");
             title = games ? "Games" : "Apps"; empty = games ? "No games yet" : "No apps yet";
@@ -633,6 +895,12 @@ public class MainActivity extends Activity {
         m.setPadding(0, dp(6), 0, dp(20));
         col.addView(m);
         col.addView(actionButton(a), new LinearLayout.LayoutParams(-2, -2));
+        if (signedIn != null && !accountSet("library").contains(a.optString("package"))) {
+            TextView save = pill("Add to library");tap(save, () -> libraryAction("add", a.optString("package"), null));col.addView(save);
+        }
+        if (signedIn != null && accountSet("projects").contains(a.optString("package"))) {
+            TextView manage = pill("Update project");tap(manage, () -> openPublish(a.optString("package")));col.addView(manage);
+        }
         head.addView(col, narrow() ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1));
         top.addView(head);
         content.addView(top);
@@ -678,7 +946,7 @@ public class MainActivity extends Activity {
     String stateLabel(JSONObject a) {
         String pkg = a.optString("package");
         if (progress.containsKey(pkg)) return progress.get(pkg);
-        if (installedVersion(pkg) < 0) return "Free";
+        if (installedVersion(pkg) < 0) return accountSet("library").contains(pkg) ? "Install" : "Free";
         return needsUpdate(a) ? "Update available" : "Installed";
     }
 
@@ -696,14 +964,15 @@ public class MainActivity extends Activity {
                 if (li != null) startActivity(li);
                 else toast("Launch it from your Quest library (Unknown Sources)");
             } else if (!getPackageManager().canRequestPackageInstalls()) askInstallPermission();
-            else download(pkg, a.optString("apk_url"));
+            else libraryAction("add", pkg, () -> download(pkg, a.optString("apk_url")));
         });
         return b;
     }
 
     void askInstallPermission() {
         toast("Allow Metalud to install apps, then come back");
-        startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+        try { startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()))); }
+        catch (Exception unavailable) { toast("Open Quest settings and allow installs from Metalud."); }
     }
 
     // Run now, and again whenever download progress changes.
@@ -747,6 +1016,7 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 ui.post(() -> {
                     setProgress(pkg, null);
+                    if (pkg.equals(getPackageName())) selfUpdateStarted = false;
                     toast("Download failed: " + e.getMessage());
                 });
             }
@@ -898,14 +1168,12 @@ public class MainActivity extends Activity {
             Rect b = getBounds();
             float s = b.width(), x = b.left, y = b.top;
             if (face) {
-                p.setColor(Color.rgb(20, 30, 255));
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(NAVY);
                 c.drawCircle(x + s / 2, y + s / 2, s / 2, p);
-                for (float ex : new float[]{0.33f, 0.67f}) {
-                    p.setColor(Color.WHITE);
-                    c.drawCircle(x + s * ex, y + s * 0.47f, s * 0.13f, p);
-                    p.setColor(Color.BLACK);
-                    c.drawCircle(x + s * ex, y + s * 0.47f, s * 0.065f, p);
-                }
+                p.setColor(Color.WHITE);
+                c.drawCircle(x+s*0.5f, y+s*0.35f, s*0.145f, p);
+                c.drawRoundRect(x+s*0.245f, y+s*0.53f, x+s*0.755f, y+s*0.82f, s*0.14f, s*0.14f, p);
             } else {
                 p.setColor(Color.WHITE);
                 p.setStyle(Paint.Style.STROKE);
