@@ -3,7 +3,7 @@ name: Prepare APK release
 # Metalud's authenticated account service, NOT this workflow, updates the catalog.
 on:
   push:
-    branches: ['upload-v2-*']
+    branches: ['upload-v2-*', 'upload-v3-*']
 permissions:
   contents: write
 concurrency: { group: 'metalud-upload-${{ github.ref }}', cancel-in-progress: false }
@@ -21,7 +21,7 @@ jobs:
       - name: Reassemble and validate APK
         run: |
           set -euo pipefail
-          ID="${BRANCH#upload-v2-}"
+          ID="${BRANCH#upload-v?-}"
           [[ "$ID" =~ ^[a-f0-9]{32}$ ]]
           export UPLOAD_DIR="up/uploads/$ID"
           python3 - <<'PY'
@@ -52,16 +52,20 @@ jobs:
           if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+',package) or package in ('com.conconc.metalud','com.conconc.queststore') or not 1<=int(version)<=2147483647:
               raise SystemExit('Invalid or reserved package')
           label=re.search(r"^application-label:'(.*)'$",text,re.M)
+          if os.environ['BRANCH'].startswith('upload-v3-'):
+              expected=json.loads((pathlib.Path(os.environ['UPLOAD_DIR'])/'expected.json').read_text())
+              if expected['package']!=package or int(expected['version_code'])!=int(version) or pathlib.Path('application.apk').stat().st_size!=int(expected['total']):
+                  raise SystemExit('APK package, version or size differs from the authenticated upload.')
           pathlib.Path('release-notes.json').write_text(json.dumps({'package':package,'version_code':int(version),'version_name':version_name or str(version),'label':label.group(1) if label else package}))
           PY
       - name: Create unique public release
         run: |
           set -euo pipefail
-          ID="${BRANCH#upload-v2-}"
+          ID="${BRANCH#upload-v?-}"
           TAG="metalud-upload-$ID"
           gh release create "$TAG" application.apk --repo "$REPO" --target main --title "Metalud APK $ID" --notes-file release-notes.json --latest=false
       - name: Clean up temporary upload branch
         if: always()
         run: |
-          [[ "$BRANCH" =~ ^upload-v2-[a-f0-9]{32}$ ]] || exit 1
+          [[ "$BRANCH" =~ ^upload-v[23]-[a-f0-9]{32}$ ]] || exit 1
           gh api --method DELETE "repos/$REPO/git/refs/heads/$BRANCH" || true
