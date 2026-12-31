@@ -12,11 +12,11 @@
 <div class="card"><h2>1. Choose your APK</h2><p>Upload a file straight from your computer. GitHub stores the APK, and your Metalud account owns the listing.</p>
 <label for="apk">APK file (maximum 2 GB)</label><input type="file" id="apk" accept=".apk,application/vnd.android.package-archive"><p id="fileinfo">Choose a file to begin.</p>
 <div class="row"><div><label for="name">App name (optional)</label><input id="name" maxlength="80" placeholder="Defaults to the APK filename"></div><div><label for="category">Type</label><select id="category"><option value="game">Game</option><option value="app">App</option></select></div></div>
-<label for="visibility">Visibility</label><select id="visibility"><option value="public">Public — visible in the store</option><option value="private">Private — invite link only</option></select><p id="visibilityNote">Public games appear in the store. Private games require a Metalud account and an invite link. Updates keep the original visibility.</p>
+<label for="channel">Release channel</label><select id="channel"><option value="production">Production (Store)</option><option value="beta">BETA — private, invite only</option></select><p id="channelNote">Production is the main store release. BETA is separate and only invited accounts can install it.</p><label for="visibility">Production visibility</label><select id="visibility"><option value="public">Public — visible in the store</option><option value="private">Private — invite link only</option></select><p id="visibilityNote">Public games appear in the store. Private games require a Metalud account and an invite link. Updates keep the original visibility.</p>
 <label for="genre">Genre</label><input id="genre" maxlength="40" placeholder="Horror, adventure…">
 <label for="tagline">Short headline</label><input id="tagline" maxlength="160">
 <label for="description">Description</label><textarea id="description" rows="5" maxlength="1500"></textarea>
-<label for="icon_file">Game icon (optional)</label><input id="icon_file" type="file" accept="image/png,image/jpeg,image/webp"><p id="icon_info">Choose a PNG, JPEG or WebP image. We resize it to a square icon automatically.</p><img id="icon_preview" alt="Game icon preview" hidden style="width:112px;height:112px;object-fit:cover;border-radius:12px"><details><summary>Use an image URL instead</summary><label for="icon_url">Icon image URL (optional)</label><input id="icon_url" type="url" maxlength="500" placeholder="https://…"></details>
+<label for="youtube">YouTube trailer link (optional)</label><input id="youtube" type="url" maxlength="500" placeholder="https://www.youtube.com/watch?v=…"><p>Upload an MP4 or WebM file after publishing in Manage games.</p><label for="icon_file">Game icon (optional)</label><input id="icon_file" type="file" accept="image/png,image/jpeg,image/webp"><p id="icon_info">Choose a PNG, JPEG or WebP image. We resize it to a square icon automatically.</p><img id="icon_preview" alt="Game icon preview" hidden style="width:112px;height:112px;object-fit:cover;border-radius:12px"><details><summary>Use an image URL instead</summary><label for="icon_url">Icon image URL (optional)</label><input id="icon_url" type="url" maxlength="500" placeholder="https://…"></details>
 </div>
 <div class="card" id="setup" hidden><h2>Administrator setup (one time)</h2><p>Connect the Metalud repository once. Ordinary publishers never need a GitHub token. Only the administrator can change this connection.</p>
 <button type="button" class="ghost" id="saved">Connect saved GitHub token</button><p><small>If your old token was saved in this browser, this uses it once. Nothing is shown publicly.</small></p>
@@ -90,8 +90,8 @@ function parseAXML(bytes){
 }
 
 const ACCOUNT='https://metalud-accounts.connorcross212.workers.dev',MAX=2000000000,$=id=>document.getElementById(id);
-const desired=new URLSearchParams(location.search).get('package')||'';
-const connectUrl=ACCOUNT+'/upload/connect'+(desired?'?package='+encodeURIComponent(desired):'');
+const desired=new URLSearchParams(location.search).get('package')||'';const desiredChannel=new URLSearchParams(location.search).get('channel')==='beta'?'beta':'production';$('channel').value=desiredChannel;
+const connectUrl=ACCOUNT+'/upload/connect'+(desired?'?package='+encodeURIComponent(desired)+'&channel='+desiredChannel:'');
 $('signIn').href=connectUrl;
 let ticket=new URLSearchParams(location.hash.slice(1)).get('upload_session')||'',me=null,active=null,busy=false;
 if(ticket)history.replaceState(null,'',location.pathname+location.search);
@@ -105,15 +105,22 @@ async function api(path,data){
  if(!r.ok){if(r.status===401){ticket='';$('signIn').hidden=false;$('publish').disabled=true;}throw Error(j.error||'Upload request failed.')}
  return j;
 }
+let previousVisibility=$('visibility').value;
+function applyChannel(){
+ const project=me?.projects?.find(p=>p.package===desired),beta=$('channel').value==='beta';
+ if(beta){$('visibility').value='private';$('visibility').disabled=true;$('channelNote').textContent='BETA is encrypted, invite-only, and does not change production.';}
+ else{$('visibility').value=project?.hasProduction?project.visibility:previousVisibility;$('visibility').disabled=!!project?.hasProduction;$('channelNote').textContent='Production is your main store release. Choose public or private visibility for a new game.';}
+}
+$('channel').onchange=applyChannel;$('visibility').onchange=()=>{if($('channel').value==='production')previousVisibility=$('visibility').value;};
 async function refresh(){
- me=await api('me');const project=me.projects?.find(p=>p.package===desired);if(project){$('visibility').value=project.visibility;$('visibility').disabled=true;}
+ me=await api('me');applyChannel();
  $('account').textContent='Signed in as '+me.username;
  $('signIn').hidden=true;
  $('setup').hidden=!(me.admin&&!me.connected);$('manageConnection').hidden=!(me.admin&&me.connected);
  $('publish').disabled=!me.connected||busy;
  if(!me.connected)status(me.admin?'Connect GitHub once below, then upload your APK.':'The administrator is connecting GitHub. Uploads will be available soon.',!me.admin);
  else if(!busy)status('Ready to upload. No GitHub token needed for publishers.');
- if(me.pending?.length){active=me.pending[0];if(active.state==='uploading'){$('visibility').value=active.visibility||'public';$('cancel').hidden=false;status('Unfinished upload: '+active.name+'. Choose the same APK to resume, or cancel it.');}else if(!busy){busy=true;$('publish').disabled=true;poll(active.id).catch(e=>status(e.message,true)).finally(()=>{busy=false;$('publish').disabled=false})}}
+ if(me.pending?.length){active=me.pending[0];if(active.state==='uploading'){$('channel').value=active.channel||'production';applyChannel();$('visibility').value=active.visibility||'public';$('cancel').hidden=false;status('Unfinished upload: '+active.name+'. Choose the same APK to resume, or cancel it.');}else if(!busy){busy=true;$('publish').disabled=true;poll(active.id).catch(e=>status(e.message,true)).finally(()=>{busy=false;$('publish').disabled=false})}}
  else{$('cancel').hidden=true;active=null}
 }
 async function configure(token){
@@ -151,7 +158,7 @@ async function uploadGameIcon(id){
 $('apk').onchange=()=>{const f=$('apk').files[0];$('fileinfo').textContent=f?f.name+' · '+(f.size/1e6).toFixed(1)+' MB':'Choose a file to begin.'};
 async function poll(id){
  for(let i=0;i<360;i++){const j=await api('status?id='+id);
-  if(j.state==='published'){bar(100);status(j.invite?'Private game published. Share its invite link below.':'Published successfully! Manage your game from your profile.',false,true);if(j.invite){$('inviteLink').value=j.invite;$('inviteBox').hidden=false;}$('continue').hidden=false;active=null;$('cancel').hidden=true;return;}
+  if(j.state==='published'){bar(100);status(j.invite?(j.invite.includes('/beta-invite/')?'BETA published. Share the private beta invite below.':'Private game published. Share its invite link below.'):'Published successfully! Manage your game from your profile.',false,true);if(j.invite){$('inviteLink').value=j.invite;$('inviteBox').hidden=false;}$('continue').hidden=false;active=null;$('cancel').hidden=true;return;}
   if(['failed','cancelled','expired'].includes(j.state))throw Error(j.error||'Upload did not finish.');
   status('GitHub is validating the APK and publishing your game…');bar(Math.min(98,90+i/30));await wait(10000);
  }
@@ -179,7 +186,7 @@ $('publish').onclick=async()=>{
   const source={get:async(_key,{range:{offset,length}})=>({arrayBuffer:()=>apk.slice(offset,offset+length).arrayBuffer()})};
   const info=await readManifest(source,'local',apk.size);
   if(desired&&desired!==info.package)throw Error('This APK has a different package name from the selected project.');
-  const data={visibility:$('visibility').value,package:info.package,version_code:info.versionCode,version_name:info.versionName||String(info.versionCode),name:$('name').value.trim()||apk.name.replace(/\.apk$/i,''),category:$('category').value,genre:$('genre').value.trim(),tagline:$('tagline').value.trim(),description:$('description').value.trim(),icon_url:icon,size:apk.size,fingerprint:await fingerprint(apk)};
+  const data={channel:$('channel').value,visibility:$('channel').value==='beta'?'private':$('visibility').value,youtube:$('youtube').value.trim(),package:info.package,version_code:info.versionCode,version_name:info.versionName||String(info.versionCode),name:$('name').value.trim()||apk.name.replace(/\.apk$/i,''),category:$('category').value,genre:$('genre').value.trim(),tagline:$('tagline').value.trim(),description:$('description').value.trim(),icon_url:icon,size:apk.size,fingerprint:await fingerprint(apk)};
   status('Checking your Metalud account and upload limits…');const start=await api('start',data);active={id:start.id,state:'uploading',name:data.name};if(iconRead){status('Uploading game icon…');await uploadGameIcon(start.id);}
   const privateKey=start.key?await crypto.subtle.importKey('raw',Uint8Array.from(start.key.match(/../g),x=>parseInt(x,16)),{name:'AES-GCM'},false,['encrypt']):null;if(data.visibility==='private'&&!privateKey)throw Error('Private upload encryption is unavailable; no file was uploaded.');
   const parts=Math.ceil(apk.size/start.partSize),done=new Set(start.completed||[]);
