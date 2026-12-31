@@ -729,7 +729,7 @@ public class MainActivity extends Activity {
             for (JSONObject a : accessibleApps()) if (pkg.equals(a.optString("package"))) { target = a; break; }
             if (target == null) continue;
             final JSONObject app = target;
-            if (installedVersion(pkg) >= app.optInt("version_code", 1)) {
+            if (installedVersion(pkg) >= app.optInt("version_code", 1) && !needsUpdate(app)) {
                 if (clearedPending.add(pkg)) libraryAction("dismiss", pkg, null);
                 continue;
             }
@@ -740,7 +740,7 @@ public class MainActivity extends Activity {
                 .setMessage("You requested this game on the Metalud website. Install on this headset now?")
                 .setPositiveButton("Install", (dialog, which) -> {
                     if (!getPackageManager().canRequestPackageInstalls()) askInstallPermission();
-                    else download(pkg, app.optString("apk_url"));
+                    else download(app);
                 })
                 .setNeutralButton("Clear request", (dialog, which) -> libraryAction("dismiss", pkg, null))
                 .setNegativeButton("Later", null)
@@ -1141,8 +1141,10 @@ public class MainActivity extends Activity {
     // ---------- install button ----------
 
     boolean needsUpdate(JSONObject a) {
-        int have = installedVersion(a.optString("package"));
-        return have >= 0 && have < a.optInt("version_code", 0);
+        String pkg = a.optString("package"), release = a.optString("release_id");
+        int have = installedVersion(pkg), latest = a.optInt("version_code", 0);
+        if (have < 0 || have > latest) return false; // Android disallows version downgrades.
+        return have < latest || (release.matches("[a-f0-9]{64}") && !LicenseStore.isCurrentRelease(this,pkg,release));
     }
 
     String stateLabel(JSONObject a) {
@@ -1166,7 +1168,7 @@ public class MainActivity extends Activity {
                 if (li != null) startActivity(li);
                 else toast("Launch it from your Quest library (Unknown Sources)");
             } else if (!getPackageManager().canRequestPackageInstalls()) askInstallPermission();
-            else libraryAction("add", pkg, () -> download(pkg, a.optString("apk_url")));
+            else libraryAction("add", pkg, () -> download(a));
         });
         return b;
     }
@@ -1185,7 +1187,19 @@ public class MainActivity extends Activity {
         for (Runnable r : liveLabels) r.run();
     }
 
-    void download(String pkg, String url) {
+    void download(JSONObject app) {
+        download(app.optString("package"), app.optString("apk_url"), app.optString("release_id"), app.optInt("version_code",0));
+    }
+    void download(String pkg, String url) { download(pkg,url,"",0); }
+
+    void checkRelease(JSONObject grant, String expected, int version) throws IOException {
+        String actual=grant.optString("release_id","");
+        if ((!expected.isEmpty() && !expected.equals(actual))
+            || (version>0 && grant.has("version_code") && grant.optInt("version_code")!=version))
+            throw new IOException("A newer release is available. Refresh the store and try again.");
+    }
+
+    void download(String pkg, String url, String expectedRelease, int expectedVersion) {
         final boolean beta = url.startsWith(ACCOUNT_ORIGIN + "/api/beta-download?app=");
         final boolean encrypted = beta || url.startsWith(ACCOUNT_ORIGIN + "/api/private-download?app=");
         final boolean secured = url.startsWith(ACCOUNT_ORIGIN + "/api/game-download?app=");
@@ -1193,6 +1207,8 @@ public class MainActivity extends Activity {
         setProgress(pkg, "Starting...");
         net.execute(() -> {
             try {
+                String installedRelease=expectedRelease;
+                int releaseVersion=expectedVersion;
                 PackageInstaller pi = getPackageManager().getPackageInstaller();
                 PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(
                     PackageInstaller.SessionParams.MODE_FULL_INSTALL);
@@ -1202,12 +1218,18 @@ public class MainActivity extends Activity {
                     if (encrypted) {
                         JSONObject grant = accountRequest((beta ? "/api/beta-download?app=" : "/api/private-download?app=") + Uri.encode(pkg) + "&secure=1", accountCookie, null);
                         if (grant == null) throw new IOException("Sign into the account that accepted the invite");
+                        checkRelease(grant,expectedRelease,expectedVersion);
+                        installedRelease=grant.optString("release_id","");
+                        releaseVersion=grant.optInt("version_code",expectedVersion);
                         installPrivateApk(s, pkg, grant);
                     } else {
                     String downloadUrl = url;
                     if (secured) {
                         JSONObject grant = accountRequest("/api/game-download?app=" + Uri.encode(pkg), accountCookie, null);
                         if (grant == null) throw new IOException("Sign into Metalud to install this game");
+                        checkRelease(grant,expectedRelease,expectedVersion);
+                        installedRelease=grant.optString("release_id","");
+                        releaseVersion=grant.optInt("version_code",expectedVersion);
                         downloadUrl = grant.optString("url");
                         if (!trustedReleaseAsset(downloadUrl)) throw new IOException("Invalid download URL");
                     }
@@ -1225,7 +1247,7 @@ public class MainActivity extends Activity {
                     in.close();
                     }
                     ui.post(() -> setProgress(pkg, "Installing..."));
-                    LicenseStore.pending(this,id,pkg);
+                    LicenseStore.pending(this,id,pkg,installedRelease,releaseVersion);
                     Intent cb = new Intent(this, InstallReceiver.class).putExtra("pkg", pkg).putExtra("license_session", id);
                     PendingIntent pend = PendingIntent.getBroadcast(this, id, cb,
                         PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
@@ -1540,4 +1562,5 @@ public class MainActivity extends Activity {
         }
     }
 }
+
 
