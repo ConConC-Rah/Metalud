@@ -74,6 +74,8 @@ public class MainActivity extends Activity {
     final List<Runnable> liveLabels = new ArrayList<>();  // refresh button text without redrawing the page
 
     List<JSONObject> apps = new ArrayList<>();
+    List<JSONObject> privateApps = new ArrayList<>();
+    List<JSONObject> accessibleApps() { List<JSONObject> list = new ArrayList<>(apps); list.addAll(privateApps); return list; }
     boolean loaded = false, failed = false;
     boolean selfUpdateStarted = false;
     boolean permissionGate = false, storeBuilt = false, accountBusy = false, queueDialogOpen = false, oldRemovalOffered = false, accountOverlayOpen = false;
@@ -480,19 +482,35 @@ public class MainActivity extends Activity {
             try {
                 final JSONObject data = cookie == null || !cookie.contains("__Host-metalud_session=")
                     ? null : accountRequest("/api/me", cookie, null);
+                final List<JSONObject> privateList = new ArrayList<>();
+                if (data != null) {
+                    JSONObject catalog = accountRequest("/api/my-catalog", cookie, null);
+                    JSONArray entries = catalog == null ? null : catalog.optJSONArray("apps");
+                    for (int i = 0; entries != null && i < entries.length(); i++) {
+                        JSONObject game = entries.optJSONObject(i);
+                        if (game != null && "private".equals(game.optString("visibility"))) privateList.add(game);
+                    }
+                }
                 ui.post(() -> {
                     if (generation != accountGeneration || isFinishing() || isDestroyed()) return;
                     String previous = signedIn == null ? "" : signedIn.optString("username");
                     String next = data == null ? "" : data.optString("username");
                     if (!previous.equals(next)) { promptedInstalls.clear(); clearedPending.clear(); }
+                    privateApps = privateList;
+                    if (detail != null && "private".equals(detail.optString("visibility"))) {
+                        JSONObject updated = null;
+                        for (JSONObject game : privateApps) if (game.optString("package").equals(detail.optString("package"))) updated = game;
+                        detail = updated;
+                    }
                     signedIn = data; accountBusy = false; refreshAvatar();
                     if (!permissionGate) { render(true); showPendingInstall(); }
                 });
             } catch (Exception e) {
                 ui.post(() -> {
                     if (generation != accountGeneration) return;
-                    accountBusy = false;
-                    if (!permissionGate && page.equals("profile")) render(true);
+                    accountBusy = false; privateApps = new ArrayList<>();
+                    if (detail != null && "private".equals(detail.optString("visibility"))) detail = null;
+                    if (!permissionGate) render(true);
                 });
             }
         });
@@ -530,7 +548,7 @@ public class MainActivity extends Activity {
         if (selfUpdateStarted) return;
         for (String pkg : accountSet("pending")) {
             JSONObject target = null;
-            for (JSONObject a : apps) if (pkg.equals(a.optString("package"))) { target = a; break; }
+            for (JSONObject a : accessibleApps()) if (pkg.equals(a.optString("package"))) { target = a; break; }
             if (target == null) continue;
             final JSONObject app = target;
             if (installedVersion(pkg) >= app.optInt("version_code", 1)) {
@@ -576,7 +594,7 @@ public class MainActivity extends Activity {
         content.addView(profile);
         List<JSONObject> projects = new ArrayList<>(), library = new ArrayList<>();
         Set<String> owned = accountSet("projects"), saved = accountSet("library");
-        for (JSONObject a : apps) { if (owned.contains(a.optString("package"))) projects.add(a); if (saved.contains(a.optString("package"))) library.add(a); }
+        for (JSONObject a : accessibleApps()) { if (owned.contains(a.optString("package"))) projects.add(a); if (saved.contains(a.optString("package"))) library.add(a); }
         shelf("Your published apps", projects, null);
         if (projects.isEmpty()) { TextView empty=text("No published games or apps yet", 15, TEXT2, false);empty.setPadding(dp(gutter()), 0, 0, dp(14));content.addView(empty); }
         shelf("Your library", library, () -> go("library"));
@@ -646,7 +664,7 @@ public class MainActivity extends Activity {
         } else if (page.equals("library")) {
             title = "Library"; empty = signedIn == null ? "Sign in to sync your library across headsets" : "Your library is empty";
             Set<String> saved = accountSet("library");
-            for (JSONObject a : apps) if ((signedIn == null && installedVersion(a.optString("package")) >= 0) || saved.contains(a.optString("package"))) {
+            for (JSONObject a : accessibleApps()) if ((signedIn == null && installedVersion(a.optString("package")) >= 0) || saved.contains(a.optString("package"))) {
                 if (needsUpdate(a)) shown.add(0, a); else shown.add(a);
             }
         } else {
@@ -984,6 +1002,8 @@ public class MainActivity extends Activity {
     }
 
     void download(String pkg, String url) {
+        final boolean encrypted = url.startsWith(ACCOUNT_ORIGIN + "/api/private-download?app=");
+        final String accountCookie = encrypted ? CookieManager.getInstance().getCookie(ACCOUNT_ORIGIN) : null;
         setProgress(pkg, "Starting...");
         net.execute(() -> {
             try {
@@ -993,6 +1013,11 @@ public class MainActivity extends Activity {
                 p.setAppPackageName(pkg);
                 int id = pi.createSession(p);
                 try (PackageInstaller.Session s = pi.openSession(id)) {
+                    if (encrypted) {
+                        JSONObject grant = accountRequest("/api/private-download?app=" + Uri.encode(pkg), accountCookie, null);
+                        if (grant == null) throw new IOException("Sign into the account that accepted the invite");
+                        installPrivateApk(s, pkg, grant);
+                    } else {
                     HttpURLConnection c = open(url);
                     long total = c.getContentLengthLong();
                     CountingStream in = new CountingStream(c.getInputStream(), total, pkg);
@@ -1005,6 +1030,7 @@ public class MainActivity extends Activity {
                         }
                     }
                     in.close();
+                    }
                     ui.post(() -> setProgress(pkg, "Installing..."));
                     Intent cb = new Intent(this, InstallReceiver.class).putExtra("pkg", pkg);
                     PendingIntent pend = PendingIntent.getBroadcast(this, id, cb,
@@ -1021,6 +1047,36 @@ public class MainActivity extends Activity {
                 });
             }
         });
+    }
+
+    // Decrypt one bounded record at a time. The key is only returned by
+    // Metalud after confirming the current account owns or redeemed the invite.
+    void installPrivateApk(PackageInstaller.Session session, String pkg, JSONObject grant) throws Exception {
+        final int record = 1024 * 1024;
+        String id = grant.optString("id"), keyText = grant.optString("key"), asset = grant.optString("url");
+        long total = grant.optLong("size");
+        if (!id.matches("[a-f0-9]{32}") || !keyText.matches("[a-f0-9]{64}") || total <= 0 || total > 2000000000L
+            || !asset.equals("https://github.com/ConConC-Rah/Metalud/releases/download/metalud-upload-" + id + "/application.enc"))
+            throw new IOException("Invalid private download");
+        byte[] key = new byte[32];
+        for (int i=0; i<32; i++) key[i]=(byte)Integer.parseInt(keyText.substring(i*2,i*2+2),16);
+        HttpURLConnection connection = open(asset);
+        try (InputStream input = connection.getInputStream(); OutputStream output = session.openWrite("app.apk", 0, total)) {
+            long remaining=total; int part=0;
+            while (remaining > 0) {
+                int n=(int)Math.min(record,remaining); byte[] packet=new byte[n+28];
+                int at=0; while (at<packet.length) { int read=input.read(packet,at,packet.length-at); if(read<0)throw new IOException("Incomplete private APK"); at+=read; }
+                javax.crypto.Cipher cipher=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+                cipher.init(javax.crypto.Cipher.DECRYPT_MODE,new javax.crypto.spec.SecretKeySpec(key,"AES"),new javax.crypto.spec.GCMParameterSpec(128,packet,0,12));
+                cipher.updateAAD((id+":"+part).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                output.write(cipher.doFinal(packet,12,packet.length-12));
+                remaining-=n; part++;
+                final String percent=(100*(total-remaining)/total)+"%";
+                ui.post(() -> setProgress(pkg,percent));
+            }
+            if(input.read()!=-1)throw new IOException("Unexpected private APK data");
+            session.fsync(output);
+        } finally { java.util.Arrays.fill(key,(byte)0); connection.disconnect(); }
     }
 
     // ---------- XAPK ----------
