@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src https://api.github.com; img-src 'self' data:; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src https://metalud-accounts.connorcross212.workers.dev; img-src 'self' data:; base-uri 'none'; form-action 'none'; object-src 'none'">
 <title>Metalud · Upload APK</title>
 <style>
 :root{color-scheme:dark;--bg:#1c1c1e;--card:#2c2d31;--line:#4a4c55;--muted:#b0b3ba}
@@ -8,79 +8,154 @@
 </style></head><body>
 <header><b>M</b><h1>Metalud · Upload APK</h1><a class="pill ghost" href="./">‹ Store</a></header>
 <main>
+<div class="card"><h2>Metalud account</h2><p id="account">Connecting…</p><a class="pill ghost" id="signIn" href="https://metalud-accounts.connorcross212.workers.dev/upload/connect">Sign in</a></div>
 <div class="card"><h2>1. Choose your APK</h2><p>Upload a file straight from your computer. GitHub stores the APK, and your Metalud account owns the listing.</p>
 <label for="apk">APK file (maximum 2 GB)</label><input type="file" id="apk" accept=".apk,application/vnd.android.package-archive"><p id="fileinfo">Choose a file to begin.</p>
-<div class="row"><div><label for="name">App name (optional)</label><input id="name" maxlength="80" placeholder="Read automatically from APK"></div><div><label for="category">Type</label><select id="category"><option value="game">Game</option><option value="app">App</option></select></div></div>
+<div class="row"><div><label for="name">App name (optional)</label><input id="name" maxlength="80" placeholder="Defaults to the APK filename"></div><div><label for="category">Type</label><select id="category"><option value="game">Game</option><option value="app">App</option></select></div></div>
 <label for="genre">Genre</label><input id="genre" maxlength="40" placeholder="Horror, adventure…">
 <label for="tagline">Short headline</label><input id="tagline" maxlength="160">
 <label for="description">Description</label><textarea id="description" rows="5" maxlength="1500"></textarea>
 <label for="icon_url">Icon image URL (optional)</label><input id="icon_url" type="url" maxlength="500" placeholder="https://…">
 </div>
-<div class="card"><h2>2. Connect GitHub</h2><p>Use a fine-grained GitHub token with <b>Contents</b> and <b>Actions: read and write</b> access to <b>ConConC-Rah/Metalud</b>. Never share your token with other people. It stays in this page's memory and is sent only to GitHub's API.</p>
-<p><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">Create a fine-grained GitHub token</a></p>
-<label for="token">GitHub token</label><input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your GitHub token"><p><small>For publishers without access to the Metalud repository, the account service also supports public GitHub release links.</small></p>
+<div class="card" id="setup" hidden><h2>Administrator setup (one time)</h2><p>Connect the Metalud repository once. Ordinary publishers never need a GitHub token. Only the administrator can change this connection.</p>
+<button type="button" class="ghost" id="saved">Connect saved GitHub token</button><p><small>If your old token was saved in this browser, this uses it once. Nothing is shown publicly.</small></p>
+<label for="token">Or enter a fine-grained token once</label><input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…">
+<p><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">Create a token</a> with Contents: read/write and Actions: read for the Metalud repository only.</p>
+<button type="button" id="connect">Connect GitHub</button><p id="setupStatus" role="status"></p>
 </div>
-<div class="card"><h2>3. Upload and publish</h2><p class="note">Your file becomes a public GitHub release. After the upload, sign in to your Metalud account if needed and confirm the listing. Existing games can be updated only by their Metalud owner.</p>
-<button id="publish" type="button">Upload APK</button><progress id="progress" value="0" max="100"></progress><p id="status" role="status" aria-live="polite">Ready.</p><a id="continue" class="pill" hidden>Continue to Metalud</a><p><a href="https://metalud-accounts.connorcross212.workers.dev/publish">Already have a release? Manage your projects</a></p></div>
+<div class="card"><h2>2. Upload and publish</h2><p class="note">Your file becomes a public GitHub release. The listing is published automatically under your signed-in Metalud account after GitHub validates the APK. Existing games can be updated only by their Metalud owner.</p>
+<button id="publish" type="button" disabled>Upload &amp; publish APK</button> <button id="cancel" type="button" class="ghost" hidden>Cancel unfinished upload</button><progress id="progress" value="0" max="100"></progress><p id="status" role="status" aria-live="polite">Ready.</p><a id="continue" class="pill" href="./" hidden>Back to store</a><p><a href="https://metalud-accounts.connorcross212.workers.dev/account">Manage your account and projects</a></p></div>
 </main>
 <script>
 'use strict';
-const API='https://api.github.com/repos/ConConC-Rah/Metalud', ACCOUNT='https://metalud-accounts.connorcross212.workers.dev';
-const MAX=2000000000, CHUNK=20*1024*1024, $=id=>document.getElementById(id);
-let token='';
+async function readRange(bucket,key,offset,length){const r=await bucket.get(key,{range:{offset,length}});if(!r)throw Error('APK missing');return new Uint8Array(await r.arrayBuffer())}
+async function readManifest(bucket,key,size){
+ const tail=await readRange(bucket,key,Math.max(0,size-65557),Math.min(size,65557));const dv=new DataView(tail.buffer,tail.byteOffset,tail.byteLength);
+ let at=-1;for(let i=tail.length-22;i>=0;i--)if(dv.getUint32(i,true)===0x06054b50&&i+22+dv.getUint16(i+20,true)===tail.length){at=i;break}
+ if(at<0)throw Error('Not a valid APK ZIP');
+ const dirSize=dv.getUint32(at+12,true),dirOff=dv.getUint32(at+16,true);
+ if(dirSize>4*1024*1024||dirOff+dirSize>size)throw Error('APK directory too large');
+ const dir=await readRange(bucket,key,dirOff,dirSize),d=new DataView(dir.buffer,dir.byteOffset,dir.byteLength);
+ for(let p=0;p+46<=dir.length;){if(d.getUint32(p,true)!==0x02014b50)throw Error('Invalid APK directory');
+  const method=d.getUint16(p+10,true),compressed=d.getUint32(p+20,true),plain=d.getUint32(p+24,true),nl=d.getUint16(p+28,true),xl=d.getUint16(p+30,true),cl=d.getUint16(p+32,true),local=d.getUint32(p+42,true);
+  if(new TextDecoder().decode(dir.subarray(p+46,p+46+nl))==='AndroidManifest.xml'){
+   if(plain>1024*1024||compressed>1024*1024||local+30>size)throw Error('Manifest too large');
+   const h=await readRange(bucket,key,local,30),hd=new DataView(h.buffer,h.byteOffset,h.byteLength);
+   if(hd.getUint32(0,true)!==0x04034b50)throw Error('Invalid manifest ZIP');
+   const offset=local+30+hd.getUint16(26,true)+hd.getUint16(28,true);
+   if(offset+compressed>size)throw Error('Invalid manifest range');
+   let m=await readRange(bucket,key,offset,compressed);
+   if(method===8){const rs=new Blob([m]).stream().pipeThrough(new DecompressionStream('deflate-raw'));const reader=rs.getReader();const pieces=[];let n=0;while(true){const x=await reader.read();if(x.done)break;n+=x.value.length;if(n>1024*1024){await reader.cancel();throw Error('Manifest too large')}pieces.push(x.value)}m=new Uint8Array(n);let i=0;for(const c of pieces){m.set(c,i);i+=c.length}}
+   else if(method!==0)throw Error('Unsupported manifest format');
+   return parseAXML(m);
+  }
+  p+=46+nl+xl+cl;
+ }
+ throw Error('AndroidManifest.xml missing');
+}
+function parseAXML(bytes){
+ const d=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+ if(bytes.length<8||d.getUint16(0,true)!==3)throw Error('Invalid Android manifest');
+ let strings=[];
+ for(let p=8;p+8<=bytes.length;){
+  const type=d.getUint16(p,true),header=d.getUint16(p+2,true),size=d.getUint32(p+4,true);
+  if(size<8||header>size||p+size>bytes.length)throw Error('Invalid manifest chunk');
+  if(type===1){
+   if(header<28)throw Error('Invalid string pool');
+   const n=d.getUint32(p+8,true),flags=d.getUint32(p+16,true),start=d.getUint32(p+20,true);if(n>20000||header+n*4>size)throw Error('Invalid string pool');
+   for(let i=0;i<n;i++){
+    let q=p+start+d.getUint32(p+header+i*4,true);if(q>=p+size)throw Error('Invalid string offset');
+    if(flags&0x100){let len=bytes[q++];if(len&128)q++;len=bytes[q++];if(len&128)len=((len&127)<<8)|bytes[q++];if(q+len>p+size)throw Error('Invalid string');strings.push(new TextDecoder().decode(bytes.subarray(q,q+len)))}
+    else {let len=d.getUint16(q,true);q+=2;if(len&0x8000){len=((len&0x7fff)<<16)|d.getUint16(q,true);q+=2}if(q+len*2>p+size)throw Error('Invalid string');strings.push(new TextDecoder('utf-16le').decode(bytes.subarray(q,q+len*2)))}
+   }
+  }else if(type===0x0102&&p+36<=bytes.length){
+   const name=strings[d.getUint32(p+20,true)];
+   if(name==='manifest'){
+    const astart=d.getUint16(p+24,true),asize=d.getUint16(p+26,true),count=d.getUint16(p+28,true);
+    if(asize<20||p+16+astart+asize*count>p+size)throw Error('Invalid manifest attributes');
+    let result={};
+    for(let i=0;i<count;i++){const q=p+16+astart+i*asize;const key=strings[d.getUint32(q+4,true)],raw=d.getUint32(q+8,true),dtype=bytes[q+15],value=d.getUint32(q+16,true);
+     if(key==='package')result.package=raw!==0xffffffff?strings[raw]:strings[value];
+     if(key==='versionCode')result.versionCode=dtype===3?Number(strings[value]):value;
+     if(key==='versionName')result.versionName=raw!==0xffffffff?strings[raw]:dtype===3?strings[value]:undefined;
+    }
+    if(!/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/.test(result.package||'')||!Number.isInteger(result.versionCode)||result.versionCode<1)throw Error('Invalid manifest package/version');
+    return result;
+   }
+  }
+  p+=size;
+ }
+ throw Error('Manifest element missing');
+}
+
+const ACCOUNT='https://metalud-accounts.connorcross212.workers.dev',MAX=2000000000,$=id=>document.getElementById(id);
+const desired=new URLSearchParams(location.search).get('package')||'';
+const connectUrl=ACCOUNT+'/upload/connect'+(desired?'?package='+encodeURIComponent(desired):'');
+$('signIn').href=connectUrl;
+let ticket=new URLSearchParams(location.hash.slice(1)).get('upload_session')||'',me=null,active=null,busy=false;
+if(ticket)history.replaceState(null,'',location.pathname+location.search);
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const status=(msg,error=false,success=false)=>{$('status').textContent=msg;$('status').dataset.error=String(error);$('status').dataset.success=String(success)};
 const bar=n=>{$('progress').value=n};
-const wait=ms=>new Promise(r=>setTimeout(r,ms));
-const requestPackage=new URLSearchParams(location.search).get('package')||'';
-$('apk').addEventListener('change',()=>{const f=$('apk').files[0];$('fileinfo').textContent=f?f.name+' · '+(f.size/1e6).toFixed(1)+' MB':'Choose a file to begin.'});
-async function gh(method,path,body){
- if(!token||(path!==''&&!path.startsWith('/')))throw Error('GitHub authorization is required.');
- const r=await fetch(API+path,{method,headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json','Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),redirect:'error',cache:'no-store',credentials:'omit'});
- if(!r.ok)throw Error('GitHub request failed ('+r.status+'). Check your token permissions and try again.');
- return r.status===204?null:r.json();
+const b64=file=>new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=()=>reject(Error('Unable to read APK.'));r.readAsDataURL(file)});
+async function api(path,data){
+ const r=await fetch(ACCOUNT+'/api/gh-upload/'+path,{method:data===undefined?'GET':'POST',headers:{Authorization:'Bearer '+ticket,...(data===undefined?{}:{'Content-Type':'application/json'})},body:data===undefined?undefined:JSON.stringify(data),cache:'no-store',credentials:'omit',redirect:'error'});
+ let j;try{j=await r.json()}catch{throw Error('Upload service is temporarily unavailable.')}
+ if(!r.ok){if(r.status===401){ticket='';$('signIn').hidden=false;$('publish').disabled=true;}throw Error(j.error||'Upload request failed.')}
+ return j;
 }
-function b64(file){return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=()=>reject(Error('Unable to read APK.'));r.readAsDataURL(file)})}
-async function blob(file){const content=await b64(file);for(let a=0;a<3;a++){try{return (await gh('POST','/git/blobs',{content,encoding:'base64'})).sha}catch(e){if(a===2)throw e;await wait(2000*(a+1))}}}
-function makeDraft(meta){
- const bytes=new TextEncoder().encode(JSON.stringify(meta));
- let binary='';for(const b of bytes)binary+=String.fromCharCode(b);
- return btoa(binary).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+async function refresh(){
+ me=await api('me');
+ $('account').textContent='Signed in as '+me.username;
+ $('signIn').hidden=true;
+ $('setup').hidden=!(me.admin&&!me.connected);
+ $('publish').disabled=!me.connected||busy;
+ if(!me.connected)status(me.admin?'Connect GitHub once below, then upload your APK.':'The administrator is connecting GitHub. Uploads will be available soon.',!me.admin);
+ else if(!busy)status('Ready to upload. No GitHub token needed for publishers.');
+ if(me.pending?.length){active=me.pending[0];if(active.state==='uploading'){$('cancel').hidden=false;status('Unfinished upload: '+active.name+'. Choose the same APK to resume, or cancel it.');}else if(!busy){busy=true;$('publish').disabled=true;poll(active.id).catch(e=>status(e.message,true)).finally(()=>{busy=false;$('publish').disabled=false})}}
+ else{$('cancel').hidden=true;active=null}
 }
-async function waitForRelease(id,branch){
- const tag='metalud-upload-'+id;
- for(let i=0;i<360;i++){
-  await wait(5000);
-  try{const release=await gh('GET','/releases/tags/'+tag);
-    if(!release.draft&&release.assets?.some(a=>a.name==='application.apk'&&a.state==='uploaded'))return release;
-  }catch{}
-  try{const x=await gh('GET','/actions/runs?branch='+encodeURIComponent(branch)+'&per_page=1');
-    const run=x.workflow_runs?.[0];if(run?.status==='completed'&&run.conclusion!=='success')throw Error('The GitHub build failed. Check Actions in the Metalud repository.');
-  }catch(e){if(e.message.startsWith('The GitHub build failed'))throw e;}
-  status('GitHub is checking your APK and preparing the release…');bar(Math.min(96,85+i/20));
+async function configure(token){
+ if(!token)return $('setupStatus').textContent='Enter or create a GitHub token first.';
+ $('saved').disabled=$('connect').disabled=true;$('setupStatus').textContent='Connecting securely…';
+ try{await api('configure',{token});$('token').value='';$('setupStatus').textContent='GitHub connected.';await refresh();}
+ catch(e){$('setupStatus').textContent=e.message;}finally{$('saved').disabled=$('connect').disabled=false;}
+}
+$('connect').onclick=()=>{const key=$('token').value.trim();$('token').value='';configure(key)};
+$('saved').onclick=()=>{let key='';try{key=localStorage.getItem('qs_token')||''}catch{};configure(key)};
+$('apk').onchange=()=>{const f=$('apk').files[0];$('fileinfo').textContent=f?f.name+' · '+(f.size/1e6).toFixed(1)+' MB':'Choose a file to begin.'};
+async function poll(id){
+ for(let i=0;i<360;i++){const j=await api('status?id='+id);
+  if(j.state==='published'){bar(100);status('Published successfully! Your game is now in Metalud.',false,true);$('continue').hidden=false;active=null;$('cancel').hidden=true;return;}
+  if(['failed','cancelled','expired'].includes(j.state))throw Error(j.error||'Upload did not finish.');
+  status('GitHub is validating the APK and publishing your game…');bar(Math.min(98,90+i/30));await wait(10000);
  }
- throw Error('GitHub is still working. Check Actions in the Metalud repository.');
+ throw Error('GitHub is still working. Reopen the upload page to resume checking.');
 }
-$('publish').addEventListener('click',async()=>{
- const apk=$('apk').files[0];token=$('token').value.trim();$('token').value='';
- $('continue').hidden=true;
- if(!apk||!apk.name.toLowerCase().endsWith('.apk')||!apk.size||apk.size>MAX){token='';return status('Choose an APK file no larger than 2 GB.',true);}
- if(!token){return status('Enter your GitHub token.',true);}
- const icon=$('icon_url').value.trim();if(icon&&(!icon.startsWith('https://')||icon.length>500)){token='';return status('Use an HTTPS icon image URL or leave it empty.',true);}
- const details={name:$('name').value.trim(),category:$('category').value,genre:$('genre').value.trim(),tagline:$('tagline').value.trim(),description:$('description').value.trim(),icon_url:icon};
- $('publish').disabled=true;bar(0);
+async function fingerprint(file){const a=await file.slice(0,65536).arrayBuffer(),b=await file.slice(Math.max(0,file.size-65536)).arrayBuffer(),x=new Uint8Array(a.byteLength+b.byteLength);x.set(new Uint8Array(a));x.set(new Uint8Array(b),a.byteLength);return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',x)),v=>v.toString(16).padStart(2,'0')).join('')}
+$('cancel').onclick=async()=>{if(!active||busy)return;try{await api('cancel',{id:active.id});active=null;$('cancel').hidden=true;bar(0);await refresh()}catch(e){status(e.message,true)}};
+$('publish').onclick=async()=>{
+ if(busy||!me?.connected)return;
+ const apk=$('apk').files[0];if(!apk||!apk.name.toLowerCase().endsWith('.apk')||apk.size<=0||apk.size>MAX)return status('Choose an APK file no larger than 2 GB.',true);
+ const icon=$('icon_url').value.trim();if(icon&&!icon.startsWith('https://'))return status('Use an HTTPS icon image URL or leave it empty.',true);
+ busy=true;$('publish').disabled=true;$('cancel').hidden=true;bar(0);$('continue').hidden=true;
  try{
-  status('Checking GitHub access…');const repo=await gh('GET','');if(repo.private||!repo.permissions?.push)throw Error('The token needs write access to the public Metalud repository.');
-  const id=crypto.randomUUID().replace(/-/g,''),branch='upload-v2-'+id,dir='uploads/'+id+'/';
-  const parts=Math.ceil(apk.size/CHUNK),tree=[];
-  for(let i=0;i<parts;i++){status('Uploading APK: part '+(i+1)+' of '+parts+'…');const sha=await blob(apk.slice(i*CHUNK,(i+1)*CHUNK));tree.push({path:dir+'apk.part'+String(i).padStart(3,'0'),mode:'100644',type:'blob',sha});bar((i+1)/parts*80);}
-  status('Starting GitHub release preparation…');const head=await gh('GET','/git/ref/heads/main'),base=await gh('GET','/git/commits/'+head.object.sha),t=await gh('POST','/git/trees',{base_tree:base.tree.sha,tree}),c=await gh('POST','/git/commits',{message:'Prepare APK upload '+id,tree:t.sha,parents:[head.object.sha]});
-  await gh('POST','/git/refs',{ref:'refs/heads/'+branch,sha:c.sha});bar(85);
-  const release=await waitForRelease(id,branch),info=JSON.parse(release.body),asset=release.assets.find(a=>a.name==='application.apk');
-  if(asset.size!==apk.size)throw Error('GitHub returned an incomplete file. The listing was not published.');
-  if(!/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/.test(info.package)||!Number.isSafeInteger(info.version_code))throw Error('GitHub did not return a valid APK manifest.');
-  if(requestPackage&&requestPackage!==info.package)throw Error('This APK has a different package name from the selected project. The Metalud listing was not changed.');
-  const url=ACCOUNT+'/publish/github?draft='+makeDraft({...details,name:details.name||info.label||info.package,package:info.package,version_code:info.version_code,version_name:info.version_name,apk_url:asset.browser_download_url});
-  $('continue').href=url;$('continue').hidden=false;bar(100);status('APK uploaded! Continue to your Metalud account to confirm publication.',false,true);token='';location.assign(url);
- }catch(e){status(e.message||'Upload failed.',true)}finally{token='';$('publish').disabled=false;}
-});
+  status('Reading the APK package and version…');
+  const source={get:async(_key,{range:{offset,length}})=>({arrayBuffer:()=>apk.slice(offset,offset+length).arrayBuffer()})};
+  const info=await readManifest(source,'local',apk.size);
+  if(desired&&desired!==info.package)throw Error('This APK has a different package name from the selected project.');
+  const data={package:info.package,version_code:info.versionCode,version_name:info.versionName||String(info.versionCode),name:$('name').value.trim()||apk.name.replace(/\.apk$/i,''),category:$('category').value,genre:$('genre').value.trim(),tagline:$('tagline').value.trim(),description:$('description').value.trim(),icon_url:icon,size:apk.size,fingerprint:await fingerprint(apk)};
+  status('Checking your Metalud account and upload limits…');const start=await api('start',data);active={id:start.id,state:'uploading',name:data.name};
+  const parts=Math.ceil(apk.size/start.partSize),done=new Set(start.completed||[]);
+  for(let i=0;i<parts;i++){
+   if(!done.has(i)){status('Uploading APK: part '+(i+1)+' of '+parts+'…');const content=await b64(apk.slice(i*start.partSize,(i+1)*start.partSize));
+    for(let k=0;;k++){try{await api('part?id='+start.id+'&part='+i,{content,encoding:'base64'});break}catch(e){if(k>=2)throw e;await wait(3000*(k+1))}}
+   }
+   bar((i+1)/parts*85);
+  }
+  status('Preparing GitHub release…');await api('complete',{id:start.id});active.state='processing';await poll(start.id);
+ }catch(e){status(e.message||'Upload failed.',true);if(active?.state==='uploading')$('cancel').hidden=false}
+ finally{busy=false;$('publish').disabled=!me?.connected;}
+};
+(async()=>{if(!/^[a-f0-9]{64}$/.test(ticket)){location.replace(connectUrl);return;}try{await refresh()}catch(e){status(e.message,true);$('account').textContent='Not connected';$('signIn').hidden=false}})();
 </script></body></html>
