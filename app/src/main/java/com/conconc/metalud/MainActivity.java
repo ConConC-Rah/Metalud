@@ -75,7 +75,7 @@ public class MainActivity extends Activity {
 
     List<JSONObject> apps = new ArrayList<>();
     List<JSONObject> privateApps = new ArrayList<>();
-    List<JSONObject> accessibleApps() { List<JSONObject> list = new ArrayList<>(apps); list.addAll(privateApps); return list; }
+    List<JSONObject> accessibleApps() { Map<String,JSONObject> list=new LinkedHashMap<>();for(JSONObject a:apps)list.put(a.optString("package"),a);for(JSONObject a:privateApps)list.put(a.optString("package"),a);return new ArrayList<>(list.values()); }
     boolean loaded = false, failed = false;
     boolean selfUpdateStarted = false;
     boolean permissionGate = false, storeBuilt = false, accountBusy = false, queueDialogOpen = false, oldRemovalOffered = false, accountOverlayOpen = false;
@@ -490,6 +490,8 @@ public class MainActivity extends Activity {
                         JSONObject game = entries.optJSONObject(i);
                         if (game != null && "private".equals(game.optString("visibility"))) privateList.add(game);
                     }
+                    JSONArray betas=catalog==null?null:catalog.optJSONArray("beta_apps");
+                    for(int i=0;betas!=null&&i<betas.length();i++){JSONObject game=betas.optJSONObject(i);if(game!=null)privateList.add(game);}
                 }
                 ui.post(() -> {
                     if (generation != accountGeneration || isFinishing() || isDestroyed()) return;
@@ -908,12 +910,17 @@ public class MainActivity extends Activity {
 
         LinearLayout col = column();
         col.setPadding(narrow() ? 0 : dp(30), narrow() ? dp(18) : 0, 0, 0);
-        col.addView(text(a.optString("name"), 30, TEXT, true));
+        col.addView(text(a.optString("name") + ("beta".equals(a.optString("channel")) ? " (BETA)" : ""), 30, TEXT, true));
         if (!a.optString("developer").isEmpty()) col.addView(text(a.optString("developer"), 16, TEXT2, false));
         TextView m = text(meta(a) + (a.optString("version_name").isEmpty() ? "" : " • Version " + a.optString("version_name")), 15, TEXT2, false);
         m.setPadding(0, dp(6), 0, dp(20));
         col.addView(m);
         col.addView(actionButton(a), new LinearLayout.LayoutParams(-2, -2));
+        if (!a.optString("youtube_id").isEmpty() || !a.optString("trailer_url").isEmpty()) {
+            TextView trailer=pill("Watch trailer");
+            tap(trailer, () -> { try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(ACCOUNT_ORIGIN+"/trailer?app="+Uri.encode(a.optString("package"))))); } catch(Exception e) { toast("Open the Metalud website to watch this trailer"); } });
+            col.addView(trailer);
+        }
         if (signedIn != null && !accountSet("library").contains(a.optString("package"))) {
             TextView save = pill("Add to library");tap(save, () -> libraryAction("add", a.optString("package"), null));col.addView(save);
         }
@@ -1003,7 +1010,8 @@ public class MainActivity extends Activity {
     }
 
     void download(String pkg, String url) {
-        final boolean encrypted = url.startsWith(ACCOUNT_ORIGIN + "/api/private-download?app=");
+        final boolean beta = url.startsWith(ACCOUNT_ORIGIN + "/api/beta-download?app=");
+        final boolean encrypted = beta || url.startsWith(ACCOUNT_ORIGIN + "/api/private-download?app=");
         final boolean secured = url.startsWith(ACCOUNT_ORIGIN + "/api/game-download?app=");
         final String accountCookie = encrypted || secured ? CookieManager.getInstance().getCookie(ACCOUNT_ORIGIN) : null;
         setProgress(pkg, "Starting...");
@@ -1016,7 +1024,7 @@ public class MainActivity extends Activity {
                 int id = pi.createSession(p);
                 try (PackageInstaller.Session s = pi.openSession(id)) {
                     if (encrypted) {
-                        JSONObject grant = accountRequest("/api/private-download?app=" + Uri.encode(pkg) + "&secure=1", accountCookie, null);
+                        JSONObject grant = accountRequest((beta ? "/api/beta-download?app=" : "/api/private-download?app=") + Uri.encode(pkg) + "&secure=1", accountCookie, null);
                         if (grant == null) throw new IOException("Sign into the account that accepted the invite");
                         installPrivateApk(s, pkg, grant);
                     } else {
@@ -1152,7 +1160,7 @@ public class MainActivity extends Activity {
 
     // "Games • Shooter", or just "Games" when no genre was given
     String kind(JSONObject a) {
-        String type = a.optString("category", "game").equals("app") ? "Apps" : "Games";
+        String type = "beta".equals(a.optString("channel")) ? "BETA 🔒" : a.optString("category", "game").equals("app") ? "Apps" : "Games";
         String g = a.optString("genre").trim();
         return g.isEmpty() ? type : type + " • " + g;
     }
