@@ -174,7 +174,7 @@ public class MainActivity extends Activity {
         net.execute(() -> {
             try {
                 JSONObject cat;
-                try { cat = new JSONObject(readUrl(ACCOUNT_ORIGIN + "/api/catalog")); }
+                try { cat = new JSONObject(readUrl(ACCOUNT_ORIGIN + "/api/secure-catalog")); }
                 catch (Exception offline) { cat = new JSONObject(readUrl(CATALOG_URL + "?t=" + System.currentTimeMillis())); }
 
                 List<JSONObject> list = new ArrayList<>();
@@ -190,7 +190,7 @@ public class MainActivity extends Activity {
                     JSONArray live = new JSONObject(readUrl(CATALOG_URL + "?t=" + System.currentTimeMillis())).optJSONArray("apps");
                     if (live != null) for (int i = 0; i < live.length(); i++) {
                         JSONObject entry = live.optJSONObject(i);
-                        if (entry != null && getPackageName().equals(entry.optString("package"))) { self = entry; break; }
+                        if (entry != null && getPackageName().equals(entry.optString("package")) && (self == null || entry.optInt("version_code") > self.optInt("version_code"))) { self = entry; break; }
                     }
                 } catch (Exception ignored) {}
                 final JSONObject store = self;
@@ -1003,7 +1003,8 @@ public class MainActivity extends Activity {
 
     void download(String pkg, String url) {
         final boolean encrypted = url.startsWith(ACCOUNT_ORIGIN + "/api/private-download?app=");
-        final String accountCookie = encrypted ? CookieManager.getInstance().getCookie(ACCOUNT_ORIGIN) : null;
+        final boolean secured = url.startsWith(ACCOUNT_ORIGIN + "/api/game-download?app=");
+        final String accountCookie = encrypted || secured ? CookieManager.getInstance().getCookie(ACCOUNT_ORIGIN) : null;
         setProgress(pkg, "Starting...");
         net.execute(() -> {
             try {
@@ -1014,11 +1015,18 @@ public class MainActivity extends Activity {
                 int id = pi.createSession(p);
                 try (PackageInstaller.Session s = pi.openSession(id)) {
                     if (encrypted) {
-                        JSONObject grant = accountRequest("/api/private-download?app=" + Uri.encode(pkg), accountCookie, null);
+                        JSONObject grant = accountRequest("/api/private-download?app=" + Uri.encode(pkg) + "&secure=1", accountCookie, null);
                         if (grant == null) throw new IOException("Sign into the account that accepted the invite");
                         installPrivateApk(s, pkg, grant);
                     } else {
-                    HttpURLConnection c = open(url);
+                    String downloadUrl = url;
+                    if (secured) {
+                        JSONObject grant = accountRequest("/api/game-download?app=" + Uri.encode(pkg), accountCookie, null);
+                        if (grant == null) throw new IOException("Sign into Metalud to install this game");
+                        downloadUrl = grant.optString("url");
+                        if (!trustedReleaseAsset(downloadUrl)) throw new IOException("Invalid download URL");
+                    }
+                    HttpURLConnection c = open(downloadUrl);
                     long total = c.getContentLengthLong();
                     CountingStream in = new CountingStream(c.getInputStream(), total, pkg);
                     if (url.toLowerCase(Locale.US).endsWith(".xapk")) {
@@ -1049,6 +1057,11 @@ public class MainActivity extends Activity {
         });
     }
 
+    boolean trustedReleaseAsset(String url) {
+        Uri u = Uri.parse(url); String host = u.getHost();
+        return "https".equals(u.getScheme()) && u.getUserInfo() == null && ("release-assets.githubusercontent.com".equals(host) || "objects.githubusercontent.com".equals(host) || "github-releases.githubusercontent.com".equals(host));
+    }
+
     // Decrypt one bounded record at a time. The key is only returned by
     // Metalud after confirming the current account owns or redeemed the invite.
     void installPrivateApk(PackageInstaller.Session session, String pkg, JSONObject grant) throws Exception {
@@ -1056,7 +1069,7 @@ public class MainActivity extends Activity {
         String id = grant.optString("id"), keyText = grant.optString("key"), asset = grant.optString("url");
         long total = grant.optLong("size");
         if (!id.matches("[a-f0-9]{32}") || !keyText.matches("[a-f0-9]{64}") || total <= 0 || total > 2000000000L
-            || !asset.equals("https://github.com/ConConC-Rah/Metalud/releases/download/metalud-upload-" + id + "/application.enc"))
+            || !(asset.equals("https://github.com/ConConC-Rah/Metalud/releases/download/metalud-upload-" + id + "/application.enc") || trustedReleaseAsset(asset)))
             throw new IOException("Invalid private download");
         byte[] key = new byte[32];
         for (int i=0; i<32; i++) key[i]=(byte)Integer.parseInt(keyText.substring(i*2,i*2+2),16);
