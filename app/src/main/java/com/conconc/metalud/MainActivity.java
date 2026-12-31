@@ -1287,17 +1287,30 @@ public class MainActivity extends Activity {
     }
 
     void loadImage(String url, ImageView into, boolean blurFill) {
-        String key = (blurFill ? "blur:" : "") + url;
+        final boolean accountIcon = url != null && url.matches(java.util.regex.Pattern.quote(ACCOUNT_ORIGIN + "/game-icon/") + "[a-f0-9]{32}");
+        final String iconCookie = accountIcon ? CookieManager.getInstance().getCookie(ACCOUNT_ORIGIN) : null;
+        final String accountName = signedIn == null ? "" : signedIn.optString("username");
+        String key = (blurFill ? "blur:" : "") + url + (accountIcon ? "#"+accountName : "");
         into.setTag(key); // the banner reuses its view, so ignore images that arrive late
         if (url == null || url.isEmpty()) return;
         Bitmap cached = imageCache.get(key);
         if (cached != null) { into.setImageBitmap(cached); return; }
         net.execute(() -> {
-            try (InputStream in = open(url).getInputStream()) {
+            try {
+                HttpURLConnection connection = open(url);
+                if (accountIcon) {
+                    connection.setInstanceFollowRedirects(false);
+                    if (iconCookie != null) connection.setRequestProperty("Cookie", iconCookie);
+                }
+                try (InputStream in = connection.getInputStream()) {
                 Bitmap raw = BitmapFactory.decodeStream(in);
                 if (raw == null) return;
                 Bitmap bm = blurFill ? logoOnBlur(raw) : raw;
-                ui.post(() -> { imageCache.put(key, bm); if (key.equals(into.getTag())) into.setImageBitmap(bm); });
+                ui.post(() -> {
+                    if (accountIcon && !accountName.equals(signedIn == null ? "" : signedIn.optString("username"))) return;
+                    imageCache.put(key, bm); if (key.equals(into.getTag())) into.setImageBitmap(bm);
+                });
+                } finally { connection.disconnect(); }
             } catch (Exception ignored) {}
         });
     }
