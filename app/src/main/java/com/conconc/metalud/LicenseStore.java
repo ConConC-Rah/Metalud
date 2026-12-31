@@ -63,14 +63,45 @@ final class LicenseStore {
             return c.getPackageName().equals(pm.getInstallerPackageName(pkg));
         } catch(Exception e) { return false; }
     }
-    static void pending(Context c, int id, String pkg) {
+    // Record the precise release only after Android confirms a successful install.
+    // lastUpdateTime invalidates the marker if someone later sideloads a different APK.
+    static void pending(Context c, int id, String pkg, String release, long version) {
         if(pkg.equals(c.getPackageName()))return;
-        prefs(c).edit().putString("pending:"+id,pkg).commit();
+        SharedPreferences.Editor edit=prefs(c).edit().putString("pending:"+id,pkg);
+        if(release!=null && release.matches("[a-f0-9]{64}") && version>0) {
+            try {
+                JSONObject record=new JSONObject().put("release",release).put("version",version);
+                edit.putString("release-pending:"+id,record.toString());
+            } catch(Exception ignored) {}
+        } else edit.remove("release-pending:"+id);
+        edit.commit();
     }
-    static void failed(Context c, int id) { prefs(c).edit().remove("pending:"+id).apply(); }
+    static boolean isCurrentRelease(Context c,String pkg,String release) {
+        if(release==null || !release.matches("[a-f0-9]{64}"))return false;
+        try {
+            String data=prefs(c).getString("release-installed:"+pkg,null);
+            if(data==null)return false;
+            JSONObject r=new JSONObject(data);
+            PackageInfo i=c.getPackageManager().getPackageInfo(pkg,0);
+            return release.equals(r.optString("release")) && i.getLongVersionCode()==r.optLong("version")
+                && i.lastUpdateTime==r.optLong("installed");
+        }catch(Exception ignored){return false;}
+    }
+    static void failed(Context c, int id) {
+        prefs(c).edit().remove("pending:"+id).remove("release-pending:"+id).apply();
+    }
     static void installed(Context c, int id, String pkg) {
         if(pkg==null || !pkg.equals(prefs(c).getString("pending:"+id,"")))return;
-        prefs(c).edit().remove("pending:"+id).commit();
+        String releaseData=prefs(c).getString("release-pending:"+id,null);
+        prefs(c).edit().remove("pending:"+id).remove("release-pending:"+id).remove("release-installed:"+pkg).commit();
+        if(releaseData!=null)try {
+            JSONObject record=new JSONObject(releaseData);
+            PackageInfo actual=c.getPackageManager().getPackageInfo(pkg,0);
+            if(record.optLong("version")==actual.getLongVersionCode()) {
+                record.put("installed",actual.lastUpdateTime);
+                prefs(c).edit().putString("release-installed:"+pkg,record.toString()).commit();
+            }
+        }catch(Exception ignored){}
         try {
             if(!protectedGame(c,pkg)||!fromMetalud(c,pkg))return;
             PackageInfo i=info(c,pkg);
@@ -134,3 +165,4 @@ final class LicenseStore {
         } finally {c.disconnect();}
     }
 }
+
