@@ -47,6 +47,12 @@ final class LicenseStore {
         if(sigs==null||sigs.length!=1)throw new IOException("Only single-signer APKs are supported");
         return hex(MessageDigest.getInstance("SHA-256").digest(sigs[0].toByteArray()));
     }
+    static boolean protectedGame(Context c,String pkg) {
+        try {
+            android.content.pm.ApplicationInfo info=c.getPackageManager().getApplicationInfo(pkg,PackageManager.GET_META_DATA);
+            return info.metaData!=null&&info.metaData.getBoolean("com.metalud.REQUIRE_INSTALL",false);
+        } catch(Exception e){return false;}
+    }
     static boolean fromMetalud(Context c, String pkg) {
         try {
             PackageManager pm=c.getPackageManager();
@@ -66,7 +72,7 @@ final class LicenseStore {
         if(pkg==null || !pkg.equals(prefs(c).getString("pending:"+id,"")))return;
         prefs(c).edit().remove("pending:"+id).commit();
         try {
-            if(!fromMetalud(c,pkg))return;
+            if(!protectedGame(c,pkg)||!fromMetalud(c,pkg))return;
             PackageInfo i=info(c,pkg);
             JSONObject install=new JSONObject();
             install.put("version",i.getLongVersionCode());install.put("signer",signer(i));install.put("installed",i.lastUpdateTime);
@@ -78,7 +84,7 @@ final class LicenseStore {
     }
     static JSONObject validInstall(Context c,String pkg) throws Exception {
         String data=prefs(c).getString("installed:"+pkg,null);
-        if(data==null || !fromMetalud(c,pkg))return null;
+        if(data==null || !protectedGame(c,pkg) || !fromMetalud(c,pkg))return null;
         JSONObject install=new JSONObject(data);PackageInfo i=info(c,pkg);
         if(i.lastUpdateTime!=install.optLong("installed")||i.getLongVersionCode()!=install.optLong("version")||!signer(i).equals(install.optString("signer")))return null;
         return install;
