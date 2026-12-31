@@ -83,7 +83,12 @@ public class MainActivity extends Activity {
     ImageView accountAvatar;
     final Set<String> promptedInstalls = new HashSet<>();
     int accountGeneration = 0;
-    ValueCallback<Uri[]> avatarPicker;
+    ValueCallback<Uri[]> filePicker;
+    final Set<Uri> chosenDocuments = java.util.Collections.synchronizedSet(new HashSet<>());
+    WebView portalView, trailerView;
+    String trailerKey = "";
+    FrameLayout videoFullscreen;
+    WebChromeClient.CustomViewCallback videoFullscreenCallback;
     final Set<String> clearedPending = new HashSet<>();
 
 
@@ -137,6 +142,7 @@ public class MainActivity extends Activity {
     // Until the user grants Android's own install permission, show only this screen.
     void showPermissionGate() {
         stopHero(); permissionGate = true; storeBuilt = false;
+        clearTrailer();
         root.removeAllViews();
         LinearLayout gate = column();
         gate.setGravity(Gravity.CENTER);
@@ -150,10 +156,15 @@ public class MainActivity extends Activity {
         root.addView(gate, new FrameLayout.LayoutParams(-1, -1));
     }
 
-    @Override protected void onPause() { super.onPause(); stopHero(); }
+    @Override protected void onPause() {
+        super.onPause(); stopHero();
+        if (trailerView != null) trailerView.onPause();
+    }
 
     @Override protected void onDestroy() {
         ui.removeCallbacksAndMessages(null);
+        clearTrailer();
+        if (filePicker != null) { filePicker.onReceiveValue(null); filePicker = null; }
         accountNet.shutdownNow();
         super.onDestroy();
     }
@@ -162,6 +173,7 @@ public class MainActivity extends Activity {
     @Override public void onConfigurationChanged(Configuration c) { super.onConfigurationChanged(c); if (!getPackageManager().canRequestPackageInstalls()) showPermissionGate(); else { permissionGate = false; build(); storeBuilt = true; } }
 
     @Override public void onBackPressed() {
+        if (videoFullscreen != null) { hideVideoFullscreen(); return; }
         if (permissionGate) { super.onBackPressed(); return; }
         if (detail != null) { detail = null; render(false); }
         else if (!query.isEmpty()) search.setText("");
@@ -196,6 +208,9 @@ public class MainActivity extends Activity {
                 final JSONObject store = self;
                 ui.post(() -> {
                     apps = list; loaded = true; failed = false;
+                    if (detail != null && !"private".equals(detail.optString("visibility")) && !"beta".equals(detail.optString("channel"))) {
+                        for (JSONObject item : apps) if (item.optString("package").equals(detail.optString("package"))) { detail = item; break; }
+                    }
                     if (!permissionGate) { render(true); if (store != null) maybeSelfUpdate(store); showPendingInstall(); }
                 });
             } catch (Exception e) {
@@ -296,21 +311,129 @@ public class MainActivity extends Activity {
             && (url.getPort() == -1 || url.getPort() == 443);
     }
 
+    void configureWebView(WebView web, boolean portal) {
+        WebSettings settings = web.getSettings();
+        // Only first-party Metalud pages run in the management view. They need JS
+        // for APK/video uploads and icon cropping, but no native JavaScript bridge.
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(portal);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(portal); // for user-selected document URIs
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setSupportMultipleWindows(false);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        settings.setMediaPlaybackRequiresUserGesture(true);
+        CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
+        web.setBackgroundColor(BG);
+    }
+
+    static String pickMime(String[] accepted) {
+        if (accepted == null || accepted.length == 0) return "*/*";
+        boolean image = false, video = false, other = false;
+        for (String item : accepted) for (String raw : item.split(",")) {
+            String value = raw.trim().toLowerCase(java.util.Locale.ROOT);
+            if (value.startsWith("image/")) image = true;
+            else if (value.startsWith("video/")) video = true;
+            else if (!value.isEmpty()) other = true;
+        }
+        if (!other && image && !video) return "image/*";
+        if (!other && video && !image) return "video/*";
+        return "*/*";
+    }
+
+    boolean isTrailerFrame(Uri url) {
+        return url != null && "https".equalsIgnoreCase(url.getScheme())
+            && (url.getPort() == -1 || url.getPort() == 443)
+            && ("www.youtube-nocookie.com".equalsIgnoreCase(url.getHost())
+                || "www.youtube.com".equalsIgnoreCase(url.getHost())
+                || "youtube.com".equalsIgnoreCase(url.getHost()));
+    }
+
+    String trailerIdentity(JSONObject a) {
+        String video = a.optString("trailer_url");
+        String youtube = a.optString("youtube_id");
+        if (video.isEmpty() && youtube.isEmpty()) return "";
+        return a.optString("package") + "|" + a.optString("channel") + "|" + video + "|" + youtube;
+    }
+
+    void hideVideoFullscreen() {
+        if (videoFullscreen == null) return;
+        root.removeView(videoFullscreen); videoFullscreen.removeAllViews(); videoFullscreen = null;
+        WebChromeClient.CustomViewCallback callback = videoFullscreenCallback;
+        videoFullscreenCallback = null;
+        if (callback != null) callback.onCustomViewHidden();
+    }
+
+    void clearTrailer() {
+        hideVideoFullscreen();
+        if (trailerView != null) {
+            if (trailerView.getParent() instanceof android.view.ViewGroup)
+                ((android.view.ViewGroup) trailerView.getParent()).removeView(trailerView);
+            trailerView.stopLoading(); trailerView.destroy(); trailerView = null;
+        }
+        trailerKey = "";
+    }
+
+    void addInlineTrailer(JSONObject a) {
+        if (accountOverlayOpen) return;
+        String key = trailerIdentity(a);
+        if (key.isEmpty()) return;
+        if (trailerView == null || !key.equals(trailerKey)) {
+            clearTrailer();
+            try {
+                WebView movie = new WebView(this);
+                configureWebView(movie, false);
+                final String url = ACCOUNT_ORIGIN + "/trailer?app=" + Uri.encode(a.optString("package")) + "&embed=1";
+                movie.setWebViewClient(new WebViewClient() {
+                    @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                        Uri uri = request.getUrl();
+                        if (!request.isForMainFrame()) return !isTrailerFrame(uri) && !isAccountUrl(uri);
+                        return !isAccountUrl(uri) || !"/trailer".equals(uri.getPath());
+                    }
+                });
+                movie.setWebChromeClient(new WebChromeClient() {
+                    @Override public void onShowCustomView(View view, CustomViewCallback callback) {
+                        if (videoFullscreen != null) { callback.onCustomViewHidden(); return; }
+                        videoFullscreenCallback = callback;
+                        videoFullscreen = new FrameLayout(MainActivity.this);
+                        videoFullscreen.setBackgroundColor(Color.BLACK);
+                        videoFullscreen.addView(view, new FrameLayout.LayoutParams(-1, -1));
+                        root.addView(videoFullscreen, new FrameLayout.LayoutParams(-1, -1));
+                    }
+                    @Override public void onHideCustomView() { hideVideoFullscreen(); }
+                });
+                trailerView = movie; trailerKey = key;
+                movie.loadUrl(url);
+            } catch (Exception unavailable) {
+                clearTrailer();
+                TextView failed = text("Trailer player unavailable on this headset.", 15, TEXT2, false);
+                failed.setPadding(dp(gutter()), dp(16), dp(gutter()), 0);
+                content.addView(failed); return;
+            }
+        }
+        if (trailerView.getParent() instanceof android.view.ViewGroup)
+            ((android.view.ViewGroup) trailerView.getParent()).removeView(trailerView);
+        LinearLayout block = column();
+        block.setPadding(dp(gutter()), dp(22), dp(gutter()), 0);
+        TextView title = text("Trailer", 19, TEXT, true);
+        title.setPadding(0, 0, 0, dp(10)); block.addView(title);
+        int available = Math.max(200, getResources().getConfiguration().screenWidthDp - gutter() * 2);
+        int width = Math.min(720, available);
+        block.addView(trailerView, new LinearLayout.LayoutParams(dp(width), dp(width * 9 / 16)));
+        content.addView(block);
+        trailerView.onResume();
+    }
+
     void openAccount() { openAccount("/account"); }
 
     void openAccount(String path) {
+        if (portalView != null || accountOverlayOpen) return;
+        clearTrailer();
         try {
             final WebView account = new WebView(this);
-            WebSettings settings = account.getSettings();
-            // The account portal uses standard HTML forms and the system keyboard.
-            settings.setJavaScriptEnabled(false);
-            settings.setAllowFileAccess(false);
-            settings.setAllowContentAccess(false);
-            settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-            settings.setDomStorageEnabled(false);
-            CookieManager.getInstance().setAcceptCookie(true);
-            CookieManager.getInstance().setAcceptThirdPartyCookies(account, false);
-            account.setBackgroundColor(BG);
+            portalView = account;
+            configureWebView(account, true);
             account.setFocusable(true);
             account.setFocusableInTouchMode(true);
 
@@ -321,28 +444,46 @@ public class MainActivity extends Activity {
             panel.setBackgroundColor(BG);
             LinearLayout header = row();
             header.setPadding(dp(12), dp(6), dp(12), dp(6));
-            TextView back = text("‹ Back to store", 15, TEXT, true);
+            TextView back = text("‹ Back", 15, TEXT, true);
             back.setGravity(Gravity.CENTER);
             back.setPadding(dp(12), dp(2), dp(12), dp(2));
             back.setBackground(round(CARD, 8));
             back.setFocusable(false);
             back.setFocusableInTouchMode(false);
             header.addView(back, new LinearLayout.LayoutParams(-2, dp(44)));
-            tap(back, dialog::dismiss);
-            TextView title = text("Metalud account", 19, TEXT, true);
+            tap(back, () -> { if (account.canGoBack()) account.goBack(); else dialog.dismiss(); });
+            TextView title = text("Metalud", 19, TEXT, true);
             title.setGravity(Gravity.CENTER);
             header.addView(title, new LinearLayout.LayoutParams(0, dp(44), 1));
+            TextView close = pill("Done");
+            tap(close, dialog::dismiss);
+            header.addView(close, new LinearLayout.LayoutParams(-2, dp(44)));
             panel.addView(header, new LinearLayout.LayoutParams(-1, -2));
             panel.addView(account, new LinearLayout.LayoutParams(-1, 0, 1));
 
             account.setWebViewClient(new WebViewClient() {
+                @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                    Uri url = request.getUrl();
+                    if ("content".equalsIgnoreCase(url.getScheme()) && !chosenDocuments.contains(url))
+                        return new android.webkit.WebResourceResponse("text/plain", "UTF-8", new ByteArrayInputStream(new byte[0]));
+                    return super.shouldInterceptRequest(view, request);
+                }
                 @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                     Uri url = request.getUrl();
-                    if (isAccountUrl(url)) return false;
-                    if ("https".equalsIgnoreCase(url.getScheme())
-                            && "conconc-rah.github.io".equalsIgnoreCase(url.getHost())
-                            && "/Metalud/".equals(url.getPath())) {
-                        dialog.dismiss();
+                    if (!request.isForMainFrame()) return !isAccountUrl(url) && !isTrailerFrame(url);
+                    if (isAccountUrl(url)) {
+                        if ("/store/".equals(url.getPath())) {
+                            String pkg = url.getQueryParameter("app");
+                            if (pkg == null || pkg.isEmpty()) { dialog.dismiss(); return true; }
+                            for (JSONObject item : accessibleApps()) if (pkg.equals(item.optString("package"))) {
+                                dialog.dismiss(); open(item); return true;
+                            }
+                        }
+                        return false;
+                    }
+                    // Third-party sites cannot inherit the Metalud account session.
+                    if (request.hasGesture() && "https".equalsIgnoreCase(url.getScheme())) {
+                        try { startActivity(new Intent(Intent.ACTION_VIEW, url)); } catch (Exception ignored) {}
                     }
                     return true;
                 }
@@ -351,22 +492,36 @@ public class MainActivity extends Activity {
             account.setWebChromeClient(new WebChromeClient() {
                 @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
                     if (!isAccountUrl(Uri.parse(view.getUrl() == null ? "" : view.getUrl()))) { callback.onReceiveValue(null); return true; }
-                    if (avatarPicker != null) avatarPicker.onReceiveValue(null);
-                    avatarPicker = callback;
+                    if (filePicker != null) filePicker.onReceiveValue(null);
+                    filePicker = callback;
+                    // Quest's document picker provides a user-selected content URI.
+                    // APK providers may label APKs as octet-stream, so show all files.
+                    String type = pickMime(params.getAcceptTypes());
                     Intent choose = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                    choose.addCategory(Intent.CATEGORY_OPENABLE); choose.setType("image/*");
+                    choose.addCategory(Intent.CATEGORY_OPENABLE); choose.setType(type);
+                    choose.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     try { startActivityForResult(choose, 5150); }
-                    catch (Exception unavailable) { avatarPicker = null; callback.onReceiveValue(null); toast("Use the Metalud website to upload a picture."); }
+                    catch (Exception unavailable) {
+                        Intent fallback = new Intent(Intent.ACTION_GET_CONTENT);
+                        fallback.addCategory(Intent.CATEGORY_OPENABLE); fallback.setType(type);
+                        fallback.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        try { startActivityForResult(fallback, 5150); }
+                        catch (Exception noPicker) { filePicker = null; callback.onReceiveValue(null); toast("No file picker is available on this headset."); }
+                    }
                     return true;
                 }
             });
             dialog.setContentView(panel);
             dialog.setOnDismissListener(d -> {
-                if (avatarPicker != null) { avatarPicker.onReceiveValue(null); avatarPicker = null; }
+                if (filePicker != null) { filePicker.onReceiveValue(null); filePicker = null; }
+                CookieManager.getInstance().flush();
+                chosenDocuments.clear();
                 account.stopLoading();
                 panel.removeView(account);
                 account.destroy();
-                accountOverlayOpen = false; signedIn = null; promptedInstalls.clear(); clearedPending.clear(); refreshAvatar(); if (!permissionGate) render(true); syncAccount();
+                portalView = null; accountOverlayOpen = false; signedIn = null;
+                clearTrailer(); promptedInstalls.clear(); clearedPending.clear(); refreshAvatar();
+                if (!permissionGate && !isFinishing() && !isDestroyed()) { render(true); load(); syncAccount(); }
             });
             dialog.show();
             accountOverlayOpen = true;
@@ -384,21 +539,24 @@ public class MainActivity extends Activity {
             account.requestFocus();
             account.loadUrl(ACCOUNT_ORIGIN + path);
         } catch (Exception unavailable) {
-            // If a headset has no Android WebView, use its system browser.
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(ACCOUNT_ORIGIN + path)));
-            } catch (Exception noBrowser) {
-                toast("Open " + ACCOUNT_URL + " in your Quest browser.");
-            }
+            portalView = null; accountOverlayOpen = false;
+            if (path.equals("/account") || path.startsWith("/login") || path.startsWith("/register")) {
+                try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(ACCOUNT_ORIGIN + path))); }
+                catch (Exception noBrowser) { toast("Unable to open Metalud sign-in."); }
+            } else toast("Unable to open Metalud management. Please restart the app.");
         }
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == 5150 && avatarPicker != null) {
-            ValueCallback<Uri[]> callback = avatarPicker; avatarPicker = null;
-            callback.onReceiveValue(result == RESULT_OK && data != null && data.getData() != null
-                ? new Uri[]{data.getData()} : null);
+        if (request == 5150 && filePicker != null) {
+            ValueCallback<Uri[]> callback = filePicker; filePicker = null;
+            Uri selected = result == RESULT_OK && data != null ? data.getData() : null;
+            // Never let a file chooser hand the page an arbitrary file:// URI or app-private provider.
+            Uri chosenDocument = selected != null && "content".equalsIgnoreCase(selected.getScheme())
+                && selected.getAuthority() != null && !selected.getAuthority().startsWith(getPackageName()) ? selected : null;
+            if (chosenDocument != null) chosenDocuments.add(chosenDocument);
+            callback.onReceiveValue(chosenDocument == null ? null : new Uri[]{chosenDocument});
         }
     }
 
@@ -406,6 +564,7 @@ public class MainActivity extends Activity {
         PopupMenu menu = new PopupMenu(this, anchor);
         menu.getMenu().add("Profile");
         menu.getMenu().add("Settings");
+        menu.getMenu().add("Redeem invite");
         if (signedIn == null) menu.getMenu().add("Sign in / Create account");
         else {
             menu.getMenu().add("Publish / Manage apps");
@@ -415,6 +574,7 @@ public class MainActivity extends Activity {
             switch (item.getTitle().toString()) {
                 case "Profile": go("profile"); break;
                 case "Settings": openAccount("/settings"); break;
+                case "Redeem invite": redeemInvite(); break;
                 case "Publish / Manage apps": openPublish(null); break;
                 case "Manage ownership": openAccount("/admin"); break;
                 default: openAccount(); break;
@@ -424,11 +584,26 @@ public class MainActivity extends Activity {
         menu.show();
     }
 
+    void redeemInvite() {
+        EditText field = new EditText(this);
+        field.setSingleLine(true); field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        field.setHint("Paste a Metalud private or beta invite link");
+        new AlertDialog.Builder(this).setTitle("Redeem invite").setView(field)
+            .setNegativeButton("Cancel", null).setPositiveButton("Open", (dialog, which) -> {
+                try {
+                    Uri uri = Uri.parse(field.getText().toString().trim());
+                    String path = uri.getPath();
+                    if (!isAccountUrl(uri) || path == null || !path.matches("/(?:invite|beta-invite)/[a-f0-9]{64}")) {
+                        toast("Paste a valid Metalud invite link."); return;
+                    }
+                    openAccount(path);
+                } catch (Exception invalid) { toast("Invalid invite link."); }
+            }).show();
+    }
+
     void openPublish(String pkg) {
         String path = "/publish" + (pkg == null ? "" : "?app=" + Uri.encode(pkg));
-        // The system browser supports choosing local APK files. Sign in to the same Metalud account there.
-        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(ACCOUNT_ORIGIN + path))); }
-        catch (Exception e) { toast("Open Metalud's publish page in your browser."); }
+        openAccount(path);
     }
 
     void refreshAvatar() {
@@ -499,7 +674,7 @@ public class MainActivity extends Activity {
                     String next = data == null ? "" : data.optString("username");
                     if (!previous.equals(next)) { promptedInstalls.clear(); clearedPending.clear(); }
                     privateApps = privateList;
-                    if (detail != null && "private".equals(detail.optString("visibility"))) {
+                    if (detail != null && ("private".equals(detail.optString("visibility")) || "beta".equals(detail.optString("channel")))) {
                         JSONObject updated = null;
                         for (JSONObject game : privateApps) if (game.optString("package").equals(detail.optString("package"))) updated = game;
                         detail = updated;
@@ -512,7 +687,7 @@ public class MainActivity extends Activity {
                 ui.post(() -> {
                     if (generation != accountGeneration) return;
                     accountBusy = false; privateApps = new ArrayList<>();
-                    if (detail != null && "private".equals(detail.optString("visibility"))) detail = null;
+                    if (detail != null && ("private".equals(detail.optString("visibility")) || "beta".equals(detail.optString("channel")))) detail = null;
                     if (!permissionGate) render(true);
                 });
             }
@@ -617,6 +792,7 @@ public class MainActivity extends Activity {
         if (permissionGate || scroll == null || content == null) return;
         int y = keepScroll ? scroll.getScrollY() : 0;
         stopHero();
+        if (accountOverlayOpen || detail == null || !trailerIdentity(detail).equals(trailerKey)) clearTrailer();
         liveLabels.clear();
         content.removeAllViews();
 
@@ -916,20 +1092,16 @@ public class MainActivity extends Activity {
         m.setPadding(0, dp(6), 0, dp(20));
         col.addView(m);
         col.addView(actionButton(a), new LinearLayout.LayoutParams(-2, -2));
-        if (!a.optString("youtube_id").isEmpty() || !a.optString("trailer_url").isEmpty()) {
-            TextView trailer=pill("Watch trailer");
-            tap(trailer, () -> { try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(ACCOUNT_ORIGIN+"/trailer?app="+Uri.encode(a.optString("package"))))); } catch(Exception e) { toast("Open the Metalud website to watch this trailer"); } });
-            col.addView(trailer);
-        }
         if (signedIn != null && !accountSet("library").contains(a.optString("package"))) {
             TextView save = pill("Add to library");tap(save, () -> libraryAction("add", a.optString("package"), null));col.addView(save);
         }
         if (signedIn != null && accountSet("projects").contains(a.optString("package"))) {
-            TextView manage = pill("Update project");tap(manage, () -> openPublish(a.optString("package")));col.addView(manage);
+            TextView manage = pill("Edit / Manage game");tap(manage, () -> openPublish(a.optString("package")));col.addView(manage);
         }
         head.addView(col, narrow() ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1));
         top.addView(head);
         content.addView(top);
+        addInlineTrailer(a);
 
         JSONArray shots = a.optJSONArray("screenshots");
         if (shots != null && shots.length() > 0) {
@@ -1368,3 +1540,4 @@ public class MainActivity extends Activity {
         }
     }
 }
+
