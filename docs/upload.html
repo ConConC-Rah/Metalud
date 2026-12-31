@@ -8,7 +8,7 @@
 </style></head><body>
 <header><b>M</b><h1>Metalud · Upload APK</h1><a class="pill ghost" href="./">‹ Store</a></header>
 <main>
-<div class="card"><h2>Metalud account</h2><p id="account">Connecting…</p><a class="pill ghost" id="signIn" href="https://metalud-accounts.connorcross212.workers.dev/upload/connect">Sign in</a></div>
+<div class="card"><h2>Metalud account</h2><p id="account">Connecting…</p><a class="pill ghost" id="signIn" href="https://metalud-accounts.connorcross212.workers.dev/upload/connect">Sign in</a> <button type="button" class="ghost" id="manageConnection" hidden>Manage GitHub connection</button></div>
 <div class="card"><h2>1. Choose your APK</h2><p>Upload a file straight from your computer. GitHub stores the APK, and your Metalud account owns the listing.</p>
 <label for="apk">APK file (maximum 2 GB)</label><input type="file" id="apk" accept=".apk,application/vnd.android.package-archive"><p id="fileinfo">Choose a file to begin.</p>
 <div class="row"><div><label for="name">App name (optional)</label><input id="name" maxlength="80" placeholder="Defaults to the APK filename"></div><div><label for="category">Type</label><select id="category"><option value="game">Game</option><option value="app">App</option></select></div></div>
@@ -108,7 +108,7 @@ async function refresh(){
  me=await api('me');
  $('account').textContent='Signed in as '+me.username;
  $('signIn').hidden=true;
- $('setup').hidden=!(me.admin&&!me.connected);
+ $('setup').hidden=!(me.admin&&!me.connected);$('manageConnection').hidden=!(me.admin&&me.connected);
  $('publish').disabled=!me.connected||busy;
  if(!me.connected)status(me.admin?'Connect GitHub once below, then upload your APK.':'The administrator is connecting GitHub. Uploads will be available soon.',!me.admin);
  else if(!busy)status('Ready to upload. No GitHub token needed for publishers.');
@@ -121,6 +121,7 @@ async function configure(token){
  try{await api('configure',{token});$('token').value='';$('setupStatus').textContent='GitHub connected.';await refresh();}
  catch(e){$('setupStatus').textContent=e.message;}finally{$('saved').disabled=$('connect').disabled=false;}
 }
+$('manageConnection').onclick=()=>{$('setup').hidden=!$('setup').hidden};
 $('connect').onclick=()=>{const key=$('token').value.trim();$('token').value='';configure(key)};
 $('saved').onclick=()=>{let key='';try{key=localStorage.getItem('qs_token')||''}catch{};configure(key)};
 $('apk').onchange=()=>{const f=$('apk').files[0];$('fileinfo').textContent=f?f.name+' · '+(f.size/1e6).toFixed(1)+' MB':'Choose a file to begin.'};
