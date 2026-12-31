@@ -957,6 +957,10 @@ public class MainActivity extends Activity {
         content.addView(h);
         String about = a.optString("description");
         TextView desc = text(about.isEmpty() ? "No description." : about, 16, Color.rgb(214, 216, 222), false);
+        desc.setLinkTextColor(Color.rgb(169, 188, 255));
+        android.text.util.Linkify.addLinks(desc, android.text.util.Linkify.WEB_URLS);
+        desc.setLinksClickable(true);
+        desc.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
         desc.setLineSpacing(0, 1.3f);
         desc.setPadding(dp(gutter()), 0, dp(gutter()), 0);
         content.addView(desc);
