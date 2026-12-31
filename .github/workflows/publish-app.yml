@@ -29,17 +29,29 @@ jobs:
           p = pathlib.Path(os.environ['UPLOAD_DIR'])
           parts = sorted(p.glob('apk.part*'))
           assert 1 <= len(parts) <= 100, "Invalid APK parts"
+          import json, math
+          expected_path=p/'expected.json'
+          expected=json.loads(expected_path.read_text()) if expected_path.exists() else {}
+          private=expected.get('private') is True
+          overhead=28*20 if private else 0
           total = 0
-          with open('application.apk','wb') as out:
+          with open('application.enc' if private else 'application.apk','wb') as out:
               for i, f in enumerate(parts):
                   assert f.name == f'apk.part{i:03}' and f.is_file() and not f.is_symlink()
                   n=f.stat().st_size
-                  assert 0 < n <= 20*1024*1024
-                  if i < len(parts)-1: assert n==20*1024*1024
+                  assert 0 < n <= 20*1024*1024+overhead
+                  if i < len(parts)-1: assert n==20*1024*1024+overhead
                   total+=n
-                  assert total <= 2_000_000_000, "APK exceeds the 2 GB limit"
+                  assert total <= 2_000_000_000+56_000, "APK exceeds the 2 GB limit"
                   with f.open('rb') as src: shutil.copyfileobj(src,out,1024*1024)
+          if private:
+              size=int(expected['total'])
+              assert 0<size<=2_000_000_000 and total==size+math.ceil(size/(1024*1024))*28
           PY
+          if [[ -f application.enc ]]; then
+            echo 'Encrypted private Metalud APK. Decryption and access are controlled by Metalud.' > release-notes.json
+            exit 0
+          fi
           AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt2 | sort -V | tail -1)"
           test -x "$AAPT"
           "$AAPT" dump badging application.apk > badging.txt
@@ -63,7 +75,9 @@ jobs:
           set -euo pipefail
           ID="${BRANCH#upload-v?-}"
           TAG="metalud-upload-$ID"
-          gh release create "$TAG" application.apk --repo "$REPO" --target main --title "Metalud APK $ID" --notes-file release-notes.json --latest=false
+          ASSET=application.apk
+          [[ ! -f application.enc ]] || ASSET=application.enc
+          gh release create "$TAG" "$ASSET" --repo "$REPO" --target main --title "Metalud APK $ID" --notes-file release-notes.json --latest=false
       - name: Clean up temporary upload branch
         if: always()
         run: |
