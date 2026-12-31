@@ -17,7 +17,13 @@ public class InstallReceiver extends BroadcastReceiver {
             }
         } else if (st == PackageInstaller.STATUS_SUCCESS) {
             Toast.makeText(ctx, "Installed!", Toast.LENGTH_LONG).show();
+            final String pkg=i.getStringExtra("pkg");final int id=i.getIntExtra("license_session",-1);
+            if(id>=0&&pkg!=null){
+                final PendingResult pending=goAsync();
+                new Thread(() -> { try {LicenseStore.installed(ctx.getApplicationContext(),id,pkg);} finally {pending.finish();} },"MetaludActivation").start();
+            }
         } else {
+            LicenseStore.failed(ctx,i.getIntExtra("license_session",-1));
             Toast.makeText(ctx, "Install failed: " + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE), Toast.LENGTH_LONG).show();
         }
     }

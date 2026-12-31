@@ -5,7 +5,7 @@
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
-    <application android:requestLegacyExternalStorage="true" android:label="Metalud" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:theme="@android:style/Theme.Material.NoActionBar"
+    <application android:allowBackup="false" android:requestLegacyExternalStorage="true" android:label="Metalud" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:theme="@android:style/Theme.Material.NoActionBar"
         android:usesCleartextTraffic="false">
         <!-- Headset only -->
         <meta-data android:name="com.oculus.supportedDevices" android:value="quest|quest2|questpro|quest3|quest3s" />
@@ -19,5 +19,6 @@
             </intent-filter>
         </activity>
         <receiver android:name=".InstallReceiver" android:exported="false" />
+        <provider android:name=".LicenseProvider" android:authorities="com.conconc.metalud.licensing" android:exported="true" android:grantUriPermissions="false" />
     </application>
 </manifest>

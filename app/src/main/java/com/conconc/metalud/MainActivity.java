@@ -503,6 +503,7 @@ public class MainActivity extends Activity {
                         detail = updated;
                     }
                     signedIn = data; accountBusy = false; refreshAvatar();
+                    if(data != null) net.execute(() -> LicenseStore.retryPending(getApplicationContext()));
                     if (!permissionGate) { render(true); showPendingInstall(); }
                 });
             } catch (Exception e) {
@@ -1040,7 +1041,8 @@ public class MainActivity extends Activity {
                     in.close();
                     }
                     ui.post(() -> setProgress(pkg, "Installing..."));
-                    Intent cb = new Intent(this, InstallReceiver.class).putExtra("pkg", pkg);
+                    LicenseStore.pending(this,id,pkg);
+                    Intent cb = new Intent(this, InstallReceiver.class).putExtra("pkg", pkg).putExtra("license_session", id);
                     PendingIntent pend = PendingIntent.getBroadcast(this, id, cb,
                         PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
                     s.commit(pend.getIntentSender());
