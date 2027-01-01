@@ -21,7 +21,7 @@ import org.json.JSONObject;
  * by Android and independently by Metalud's server. */
 final class LicenseStore {
     static final String AUTHORITY = "com.conconc.metalud.licensing";
-    static final String ORIGIN = "https://metalud-accounts.connorcross212.workers.dev";
+    static final String ORIGIN = "https://metalud.com";
     static final String KEY = "metalud_install_license_v1";
     private static final String PREFS = "metalud_licences_v1";
     private static SharedPreferences prefs(Context c) { return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE); }
