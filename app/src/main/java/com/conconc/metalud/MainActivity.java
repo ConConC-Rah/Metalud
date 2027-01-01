@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
         "https://raw.githubusercontent.com/ConConC-Rah/Metalud/main/catalog.json";
 
     static final String OLD_STORE = "com.conconc.queststore";
-    static final String ACCOUNT_ORIGIN = "https://metalud-accounts.connorcross212.workers.dev";
+    static final String ACCOUNT_ORIGIN = "https://metalud.com";
     static final String ACCOUNT_URL = ACCOUNT_ORIGIN + "/account";
 
     static final int BG = Color.rgb(28, 28, 30);
@@ -318,7 +318,7 @@ public class MainActivity extends Activity {
     // remain in the HTTPS page; the Quest system keyboard handles text input.
     boolean isAccountUrl(Uri url) {
         return url != null && "https".equalsIgnoreCase(url.getScheme())
-            && "metalud-accounts.connorcross212.workers.dev".equalsIgnoreCase(url.getHost())
+            && "metalud.com".equalsIgnoreCase(url.getHost())
             && (url.getPort() == -1 || url.getPort() == 443);
     }
 
@@ -604,7 +604,11 @@ public class MainActivity extends Activity {
                 try {
                     Uri uri = Uri.parse(field.getText().toString().trim());
                     String path = uri.getPath();
-                    if (!isAccountUrl(uri) || path == null || !path.matches("/(?:invite|beta-invite)/[a-f0-9]{64}")) {
+                    // Previously shared invite links remain redeemable on the new domain.
+                    boolean legacyInvite = "https".equalsIgnoreCase(uri.getScheme())
+                        && "metalud-accounts.connorcross212.workers.dev".equalsIgnoreCase(uri.getHost())
+                        && (uri.getPort() == -1 || uri.getPort() == 443);
+                    if ((!isAccountUrl(uri) && !legacyInvite) || path == null || !path.matches("/(?:invite|beta-invite)/[a-f0-9]{64}")) {
                         toast("Paste a valid Metalud invite link."); return;
                     }
                     openAccount(path);
