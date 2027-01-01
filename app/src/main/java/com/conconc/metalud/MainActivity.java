@@ -103,6 +103,14 @@ public class MainActivity extends Activity {
     EditText search;
     int heroIndex = 0;
     Runnable heroTick;
+    Runnable newYearTick;
+    Dialog newYearDialog;
+    boolean foreground = false, oldStoreDialogOpen = false;
+    // The same one-off UTC times as the Metalud website. No recurring timer.
+    static final long NEW_YEAR_EVENT_MS = 1798830000000L; // 1 Jan 2027, 19:00 UTC
+    static final long NEW_YEAR_END_MS = 1798848000000L; // midnight UTC
+    static final String ROTBOUND = "com.rotbound.game";
+    static final String NEW_YEAR_SEEN = "metalud_newyear_2027_dismissed";
 
     // ---------- lifecycle ----------
 
@@ -121,27 +129,28 @@ public class MainActivity extends Activity {
     void offerOldStoreRemoval() {
         SharedPreferences prefs = getPreferences(MODE_PRIVATE);
         if (oldRemovalOffered || installedVersion(OLD_STORE) < 0 || prefs.getBoolean("old_store_asked", false)) return;
-        oldRemovalOffered = true;
+        oldRemovalOffered = true; oldStoreDialogOpen = true;
         new AlertDialog.Builder(this)
             .setTitle("Remove the old store?")
             .setMessage("You're on the new Metalud now. The old Quest Store app isn't needed any more.")
             .setPositiveButton("Remove", (d, w) -> startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + OLD_STORE))))
             .setNegativeButton("Keep it", null)
-            .setOnDismissListener(d -> prefs.edit().putBoolean("old_store_asked", true).apply())
+            .setOnDismissListener(d -> { prefs.edit().putBoolean("old_store_asked", true).apply(); oldStoreDialogOpen = false; showNewYearWelcome(); })
             .show();
     }
 
     @Override protected void onResume() {
-        super.onResume();
+        super.onResume(); foreground = true;
         if (!getPackageManager().canRequestPackageInstalls()) { showPermissionGate(); return; }
         if (!storeBuilt || permissionGate) { permissionGate = false; build(); storeBuilt = true; }
         render(true); load(); syncAccount();
         offerOldStoreRemoval();
+        showNewYearWelcome();
     }
 
     // Until the user grants Android's own install permission, show only this screen.
     void showPermissionGate() {
-        stopHero(); permissionGate = true; storeBuilt = false;
+        stopHero(); stopNewYearTick(); permissionGate = true; storeBuilt = false;
         clearTrailer();
         root.removeAllViews();
         LinearLayout gate = column();
@@ -157,11 +166,13 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
-        super.onPause(); stopHero();
+        super.onPause(); foreground = false; stopHero(); stopNewYearTick();
         if (trailerView != null) trailerView.onPause();
     }
 
     @Override protected void onDestroy() {
+        foreground = false;
+        if (newYearDialog != null) { newYearDialog.dismiss(); newYearDialog = null; }
         ui.removeCallbacksAndMessages(null);
         clearTrailer();
         if (filePicker != null) { filePicker.onReceiveValue(null); filePicker = null; }
@@ -723,7 +734,7 @@ public class MainActivity extends Activity {
 
     void showPendingInstall() {
         if (permissionGate || !loaded || signedIn == null || queueDialogOpen || accountOverlayOpen || isFinishing() || isDestroyed()) return;
-        if (selfUpdateStarted) return;
+        if (selfUpdateStarted || newYearDialog != null || oldStoreDialogOpen) return;
         for (String pkg : accountSet("pending")) {
             JSONObject target = null;
             for (JSONObject a : accessibleApps()) if (pkg.equals(a.optString("package"))) { target = a; break; }
@@ -791,7 +802,7 @@ public class MainActivity extends Activity {
     void render(boolean keepScroll) {
         if (permissionGate || scroll == null || content == null) return;
         int y = keepScroll ? scroll.getScrollY() : 0;
-        stopHero();
+        stopHero(); stopNewYearTick();
         if (accountOverlayOpen || detail == null || !trailerIdentity(detail).equals(trailerKey)) clearTrailer();
         liveLabels.clear();
         content.removeAllViews();
@@ -820,6 +831,7 @@ public class MainActivity extends Activity {
         for (JSONObject a : newest) if (a.optBoolean("featured") && featured.size() < 7) featured.add(a);
         if (featured.isEmpty()) featured.addAll(newest.subList(0, Math.min(5, newest.size())));
         content.addView(hero(featured));
+        for (JSONObject game : apps) if (ROTBOUND.equals(game.optString("package"))) { addNewYearEvent(game, true); break; }
 
         if (apps.isEmpty()) return;
         shelf("New and updated", newest.subList(0, Math.min(10, newest.size())), null);
@@ -871,6 +883,155 @@ public class MainActivity extends Activity {
         List<JSONObject> out = new ArrayList<>();
         for (JSONObject a : apps) if (a.optString("category", "game").equals(c)) out.add(a);
         return out;
+    }
+
+
+    // ---------- one-off New Year event ----------
+
+    TextView centered(String value, float size, int color, boolean bold) {
+        TextView t = text(value, size, color, bold);
+        t.setGravity(Gravity.CENTER); return t;
+    }
+
+    void showNewYearWelcome() {
+        if (!foreground || permissionGate || !storeBuilt || isFinishing() || isDestroyed()
+                || System.currentTimeMillis() >= NEW_YEAR_END_MS || newYearDialog != null
+                || oldStoreDialogOpen || accountOverlayOpen || queueDialogOpen || selfUpdateStarted) return;
+        SharedPreferences prefs = getPreferences(MODE_PRIVATE);
+        if (prefs.getBoolean(NEW_YEAR_SEEN, false)) return;
+        final Dialog d = new Dialog(this);
+        newYearDialog = d;
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        d.setCanceledOnTouchOutside(false);
+        LinearLayout panel = column(); panel.setGravity(Gravity.CENTER_HORIZONTAL);
+        panel.setPadding(dp(26), dp(26), dp(26), dp(26));
+        GradientDrawable background = round(CARD, 24);
+        background.setStroke(dp(1), Color.rgb(99, 101, 113)); panel.setBackground(background);
+        panel.addView(new NewYearFireworks(true, false), new LinearLayout.LayoutParams(dp(112), dp(62)));
+        TextView title = centered("Happy New Year!", 28, TEXT, true);
+        title.setPadding(0, dp(12), 0, dp(10)); panel.addView(title, new LinearLayout.LayoutParams(-1, -2));
+        TextView description = centered("Happy 2027 from Metalud!\nThanks for being part of our community.", 16, Color.rgb(214,216,222), false);
+        description.setLineSpacing(dp(3), 1f); panel.addView(description, new LinearLayout.LayoutParams(-1, -2));
+        TextView okay = pill("Okay"); okay.setMinWidth(dp(164)); okay.setGravity(Gravity.CENTER);
+        okay.setContentDescription("Okay");
+        okay.setFocusable(true); okay.setClickable(true);
+        LinearLayout.LayoutParams okayLp = new LinearLayout.LayoutParams(-2, -2); okayLp.topMargin = dp(24);
+        panel.addView(okay, okayLp);
+        tap(okay, () -> { prefs.edit().putBoolean(NEW_YEAR_SEEN, true).apply(); d.dismiss(); });
+        d.setOnCancelListener(dialog -> prefs.edit().putBoolean(NEW_YEAR_SEEN, true).apply());
+        d.setOnDismissListener(dialog -> {
+            if (newYearDialog == d) newYearDialog = null;
+            if (foreground && !isFinishing() && !isDestroyed()) showPendingInstall();
+        });
+        d.setContentView(panel);
+        if (d.getWindow() == null) { newYearDialog = null; return; }
+        d.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        d.getWindow().setDimAmount(0.70f);
+        d.show();
+        d.getWindow().setLayout(Math.min(dp(440), Math.max(dp(220), getResources().getDisplayMetrics().widthPixels - dp(32))), -2);
+        okay.requestFocus();
+    }
+
+    void stopNewYearTick() {
+        if (newYearTick != null) ui.removeCallbacks(newYearTick);
+        newYearTick = null;
+    }
+
+    void addNewYearEvent(JSONObject game, boolean onHome) {
+        if (!ROTBOUND.equals(game.optString("package")) || System.currentTimeMillis() >= NEW_YEAR_END_MS) return;
+        LinearLayout banner = row(); banner.setGravity(Gravity.CENTER);
+        banner.setPadding(dp(narrow() ? 8 : 18), dp(18), dp(narrow() ? 8 : 18), dp(18));
+        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+            new int[]{Color.rgb(36,32,57),Color.rgb(54,47,84),Color.rgb(41,32,62)});
+        bg.setCornerRadius(dp(18)); bg.setStroke(dp(1), Color.rgb(113,98,170)); banner.setBackground(bg);
+        int artW = narrow() ? Math.max(32,Math.min(62,getResources().getConfiguration().screenWidthDp/9)) : 142;
+        banner.addView(new NewYearFireworks(false, false), new LinearLayout.LayoutParams(dp(artW), dp(132)));
+        LinearLayout middle = column(); middle.setGravity(Gravity.CENTER_HORIZONTAL);
+        TextView kicker = centered("NEW YEAR COMMUNITY EVENT", narrow() ? 10 : 12, Color.rgb(255,212,106), true);
+        kicker.setLetterSpacing(0.07f); middle.addView(kicker, new LinearLayout.LayoutParams(-1,-2));
+        TextView title = centered("Come join us in Rotbound!", narrow() ? 19 : 25, TEXT, true);
+        title.setPadding(0, dp(5), 0, dp(5)); middle.addView(title, new LinearLayout.LayoutParams(-1,-2));
+        TextView description = centered("Get your headset ready. Event starts in:", narrow() ? 13 : 15, Color.rgb(217,214,238), false);
+        description.setPadding(0, 0, 0, dp(11)); middle.addView(description, new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout timer = row(); timer.setGravity(Gravity.CENTER);
+        TextView[] amounts = new TextView[3];
+        String[] units = {"HOURS", "MINUTES", "SECONDS"};
+        for(int i=0;i<3;i++){
+            LinearLayout tile = column(); tile.setGravity(Gravity.CENTER);
+            tile.setPadding(dp(4),dp(8),dp(4),dp(7));
+            GradientDrawable tileBg = round(Color.rgb(24,21,38),8); tileBg.setStroke(dp(1),Color.rgb(86,80,110)); tile.setBackground(tileBg);
+            amounts[i] = centered("00", narrow()?22:28, TEXT, true);
+            amounts[i].setTypeface(Typeface.MONOSPACE,Typeface.BOLD);
+            tile.addView(amounts[i],new LinearLayout.LayoutParams(-1,-2));
+            tile.addView(centered(units[i],narrow()?8:10,Color.rgb(200,200,216),false),new LinearLayout.LayoutParams(-1,-2));
+            timer.addView(tile,new LinearLayout.LayoutParams(dp(narrow()?48:72),-2));
+            if(i<2){
+                TextView separator=centered(":",narrow()?17:24,Color.rgb(201,191,220),true);
+                timer.addView(separator,new LinearLayout.LayoutParams(dp(narrow()?9:17),-2));
+            }
+        }
+        middle.addView(timer,new LinearLayout.LayoutParams(-2,-2));
+        TextView note = centered("Starts 7:00 pm UK time · 1 January", 12, Color.rgb(201,196,220), false);
+        note.setPadding(0,dp(10),0,0); middle.addView(note,new LinearLayout.LayoutParams(-1,-2));
+        if(onHome){
+            TextView view=pill("View Rotbound"); tap(view,()->open(game));
+            LinearLayout.LayoutParams link=new LinearLayout.LayoutParams(-2,-2);link.topMargin=dp(13);middle.addView(view,link);
+        }
+        banner.addView(middle,new LinearLayout.LayoutParams(0,-2,1));
+        banner.addView(new NewYearFireworks(false, true),new LinearLayout.LayoutParams(dp(artW),dp(132)));
+        LinearLayout.LayoutParams outer=new LinearLayout.LayoutParams(-1,-2);
+        outer.setMargins(dp(gutter()),dp(22),dp(gutter()),dp(8));content.addView(banner,outer);
+        stopNewYearTick();
+        newYearTick = new Runnable(){
+            @Override public void run(){
+                long now=System.currentTimeMillis();
+                if(now>=NEW_YEAR_END_MS){banner.setVisibility(View.GONE);stopNewYearTick();return;}
+                long seconds=Math.max(0L,(NEW_YEAR_EVENT_MS-now+999L)/1000L);
+                if(seconds==0){
+                    description.setText("The event is live! Join Rotbound now.");
+                    note.setText("Happy New Year!");timer.setVisibility(View.GONE);
+                }else{
+                    timer.setVisibility(View.VISIBLE);
+                    description.setText("Get your headset ready. Event starts in:");
+                    note.setText("Starts 7:00 pm UK time · 1 January");
+                    long[] parts={seconds/3600,(seconds/60)%60,seconds%60};
+                    for(int i=0;i<3;i++)amounts[i].setText(String.format(Locale.ROOT,"%02d",parts[i]));
+                }
+                if(foreground && newYearTick==this)ui.postDelayed(this,1000);
+            }
+        };
+        newYearTick.run();
+    }
+
+    // Draw matching fireworks without a network request, video, or flashing.
+    final class NewYearFireworks extends View {
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final boolean small, mirror;
+        NewYearFireworks(boolean small, boolean mirror) {
+            super(MainActivity.this); this.small=small; this.mirror=mirror;
+            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+        void burst(Canvas c,float x,float y,float radius,int color,int rays){
+            p.setColor(color);p.setStrokeWidth(2.3f);p.setStrokeCap(Paint.Cap.ROUND);
+            for(int i=0;i<rays;i++){
+                double a=2*Math.PI*i/rays;
+                float dx=(float)Math.cos(a),dy=(float)Math.sin(a);
+                p.setAlpha(i%3==0?163:255);
+                c.drawLine(x+dx*radius*.30f,y+dy*radius*.30f,x+dx*radius,y+dy*radius,p);
+            }
+            p.setAlpha(255);c.drawCircle(x,y,2.1f,p);
+        }
+        @Override protected void onDraw(Canvas c){
+            super.onDraw(c);float w=small?112f:180f,h=small?62f:150f;
+            float scale=Math.min(getWidth()/w,getHeight()/h);
+            c.save();c.translate((getWidth()-w*scale)/2f,(getHeight()-h*scale)/2f);c.scale(scale,scale);
+            if(mirror){c.translate(w,0);c.scale(-1,1);}
+            int gold=Color.rgb(255,212,106),violet=Color.rgb(169,167,255),pink=Color.rgb(251,139,208),cyan=Color.rgb(121,232,239);
+            if(small){burst(c,56,34,25,gold,14);burst(c,26,21,15,violet,14);burst(c,87,21,15,pink,14);}
+            else{burst(c,63,60,40,gold,14);burst(c,132,31,25,violet,14);burst(c,138,114,23,pink,14);burst(c,25,121,16,cyan,14);}
+            c.restore();
+        }
     }
 
     // ---------- big banner ----------
@@ -1101,6 +1262,7 @@ public class MainActivity extends Activity {
         head.addView(col, narrow() ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1));
         top.addView(head);
         content.addView(top);
+        if (!"beta".equals(a.optString("channel"))) addNewYearEvent(a, false);
         addInlineTrailer(a);
 
         JSONArray shots = a.optJSONArray("screenshots");
