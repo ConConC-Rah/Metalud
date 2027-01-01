@@ -3,6 +3,8 @@
 Metalud is an unofficial app store for Meta Quest VR headsets. It reads `catalog.json` from this repo.
 The store updates itself automatically when a new build is published.
 
+Official website: [metalud.com](https://metalud.com/) · [Store](https://metalud.com/store/) · [Account](https://metalud.com/account) · [Publish](https://metalud.com/publish) · [Download Metalud APK](https://metalud.com/store-download).
+
 ## Add an app
 1. Make a Release (untick "Set as latest release") and attach the `.apk`.
 2. Put a square icon PNG in `icons/`.
