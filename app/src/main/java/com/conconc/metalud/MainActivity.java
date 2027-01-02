@@ -71,6 +71,7 @@ public class MainActivity extends Activity {
     final Handler ui = new Handler(Looper.getMainLooper());
     final Map<String, Bitmap> imageCache = new HashMap<>();
     final Map<String, String> progress = new HashMap<>(); // package -> "42%" while downloading
+    final Map<String, String> downloadErrors = new HashMap<>(); // last actionable error; stays visible until retry
     final List<Runnable> liveLabels = new ArrayList<>();  // refresh button text without redrawing the page
 
     List<JSONObject> apps = new ArrayList<>();
@@ -121,6 +122,8 @@ public class MainActivity extends Activity {
         root = new FrameLayout(this);
         root.setBackgroundColor(BG);
         setContentView(root);
+        // Older builds could leave empty, uncommitted sessions after an auth/network failure.
+        net.execute(this::clearStaleInstallSessions);
         if (!getPackageManager().canRequestPackageInstalls()) showPermissionGate();
         else { build(); storeBuilt = true; }
     }
@@ -714,7 +717,7 @@ public class MainActivity extends Activity {
         if (account == null) { if (after != null) after.run(); return; }
         String cookie = CookieManager.getInstance().getCookie(ACCOUNT_ORIGIN);
         String csrf = account.optString("csrf");
-        if (cookie == null || csrf.isEmpty()) { toast("Sign in again to sync your library."); return; }
+        if (!hasMetaludSession(cookie) || csrf.isEmpty()) { requireInstallSignIn(pkg); return; }
         // A fresh API response can set a new CSRF cookie before WebView's cookie store flushes.
         if (!cookie.contains("__Host-metalud_csrf=")) cookie += "; __Host-metalud_csrf=" + csrf;
         final String requestCookie = cookie;
@@ -724,14 +727,17 @@ public class MainActivity extends Activity {
                 JSONObject payload = new JSONObject();
                 payload.put("action", action); payload.put("package", pkg); payload.put("csrf", csrf);
                 JSONObject result = accountRequest("/api/library", requestCookie, payload);
-                if (result == null || !result.optBoolean("ok")) throw new IOException("Sign in required");
+                if (result == null) throw new InstallSignInRequired();
+                if (!result.optBoolean("ok")) throw new IOException("Could not sync library");
                 ui.post(() -> {
                     if (signedIn == null || !accountName.equals(signedIn.optString("username")) || isDestroyed()) return;
                     if (after != null) after.run();
                     syncAccount();
                 });
+            } catch (InstallSignInRequired e) {
+                ui.post(() -> requireInstallSignIn(pkg));
             } catch (Exception e) {
-                ui.post(() -> { toast("Could not sync library. Check Wi-Fi and try again."); });
+                ui.post(() -> { showDownloadError(pkg, "Could not sync library. Check Wi-Fi and try again."); });
             }
         });
     }
@@ -1257,6 +1263,10 @@ public class MainActivity extends Activity {
         m.setPadding(0, dp(6), 0, dp(20));
         col.addView(m);
         col.addView(actionButton(a), new LinearLayout.LayoutParams(-2, -2));
+        TextView downloadNotice = text("", 14, Color.rgb(255,174,174), false);
+        downloadNotice.setPadding(0, dp(8), 0, dp(6));
+        live(() -> { String message=downloadErrors.get(a.optString("package")); downloadNotice.setText(message==null?"":message); downloadNotice.setVisibility(message==null?View.GONE:View.VISIBLE); });
+        col.addView(downloadNotice, new LinearLayout.LayoutParams(-1,-2));
         if (signedIn != null && !accountSet("library").contains(a.optString("package"))) {
             TextView save = pill("Add to library");tap(save, () -> libraryAction("add", a.optString("package"), null));col.addView(save);
         }
@@ -1325,8 +1335,13 @@ public class MainActivity extends Activity {
         TextView b = pill("");
         b.setTextSize(17);
         b.setPadding(dp(44), dp(13), dp(44), dp(13));
-        live(() -> b.setText(progress.containsKey(pkg) ? progress.get(pkg)
-            : installedVersion(pkg) < 0 ? "Install" : needsUpdate(a) ? "Update" : "Open"));
+        live(() -> {
+            if(progress.containsKey(pkg)) { b.setText(progress.get(pkg)); return; }
+            boolean install=installedVersion(pkg)<0, update=needsUpdate(a);
+            if(!install&&!update) { b.setText("Open"); return; }
+            boolean login=requiresDownloadAccount(a.optString("apk_url"))&&signedIn==null;
+            b.setText(login?(install?"Sign in to install":"Sign in to update"):(install?"Install":"Update"));
+        });
         tap(b, () -> {
             if (progress.containsKey(pkg)) return;
             if (installedVersion(pkg) >= 0 && !needsUpdate(a)) {
@@ -1334,7 +1349,17 @@ public class MainActivity extends Activity {
                 if (li != null) startActivity(li);
                 else toast("Launch it from your Quest library (Unknown Sources)");
             } else if (!getPackageManager().canRequestPackageInstalls()) askInstallPermission();
-            else libraryAction("add", pkg, () -> download(a));
+            else {
+                downloadErrors.remove(pkg);
+                if (requiresDownloadAccount(a.optString("apk_url"))) {
+                    String cookie=CookieManager.getInstance().getCookie(ACCOUNT_ORIGIN);
+                    if (!hasMetaludSession(cookie) || signedIn==null) {
+                        if (accountBusy && hasMetaludSession(cookie)) { toast("Checking your Metalud account. Try again in a moment."); return; }
+                        requireInstallSignIn(pkg); return;
+                    }
+                }
+                libraryAction("add", pkg, () -> download(a));
+            }
         });
         return b;
     }
@@ -1353,6 +1378,44 @@ public class MainActivity extends Activity {
         for (Runnable r : liveLabels) r.run();
     }
 
+
+    static class InstallSignInRequired extends IOException {
+        InstallSignInRequired() { super("Sign in to Metalud to install this game"); }
+    }
+    boolean hasMetaludSession(String cookie) {
+        return cookie != null && java.util.regex.Pattern.compile("(?:^|;\\s*)__Host-metalud_session=[0-9a-f]{64}(?:;|$)").matcher(cookie).find();
+    }
+    boolean requiresDownloadAccount(String url) {
+        return url.startsWith(ACCOUNT_ORIGIN + "/api/game-download?app=")
+            || url.startsWith(ACCOUNT_ORIGIN + "/api/private-download?app=")
+            || url.startsWith(ACCOUNT_ORIGIN + "/api/beta-download?app=");
+    }
+    void showDownloadError(String pkg, String message) {
+        downloadErrors.put(pkg,message); setProgress(pkg,null); toast(message);
+    }
+    void requireInstallSignIn(String pkg) {
+        if (isFinishing() || isDestroyed()) return;
+        signedIn=null; refreshAvatar();
+        String message="Sign in to Metalud, tap Done, then try Install again.";
+        downloadErrors.put(pkg,message); setProgress(pkg,null);
+        toast(message);
+        if (!accountOverlayOpen) openAccount("/account");
+    }
+    void clearStaleInstallSessions() {
+        // Only Metalud-owned, inactive, unsealed non-staged sessions are abandoned.
+        // A real installed game or a session waiting for Android confirmation is untouched.
+        if(android.os.Build.VERSION.SDK_INT<30)return;
+        try {
+            PackageInstaller installer=getPackageManager().getPackageInstaller();
+            long cutoff=System.currentTimeMillis()-60_000L;
+            for(PackageInstaller.SessionInfo info:installer.getMySessions()) {
+                if(!info.isActive()&&!info.isSealed()&&!info.isStaged()&&info.getCreatedMillis()<cutoff) {
+                    try { installer.abandonSession(info.getSessionId()); } catch(Exception ignored) {}
+                }
+            }
+        } catch(Exception ignored) {}
+    }
+
     void download(JSONObject app) {
         download(app.optString("package"), app.optString("apk_url"), app.optString("release_id"), app.optInt("version_code",0));
     }
@@ -1366,67 +1429,72 @@ public class MainActivity extends Activity {
     }
 
     void download(String pkg, String url, String expectedRelease, int expectedVersion) {
+        if(progress.containsKey(pkg))return;
         final boolean beta = url.startsWith(ACCOUNT_ORIGIN + "/api/beta-download?app=");
         final boolean encrypted = beta || url.startsWith(ACCOUNT_ORIGIN + "/api/private-download?app=");
         final boolean secured = url.startsWith(ACCOUNT_ORIGIN + "/api/game-download?app=");
         final String accountCookie = encrypted || secured ? CookieManager.getInstance().getCookie(ACCOUNT_ORIGIN) : null;
-        setProgress(pkg, "Starting...");
+        if ((encrypted || secured) && !hasMetaludSession(accountCookie)) { requireInstallSignIn(pkg); return; }
+        downloadErrors.remove(pkg);setProgress(pkg, "Starting...");
         net.execute(() -> {
+            PackageInstaller installer=null;int id=-1;boolean committed=false;
             try {
-                String installedRelease=expectedRelease;
+                String installedRelease=expectedRelease,downloadUrl=url;
                 int releaseVersion=expectedVersion;
-                PackageInstaller pi = getPackageManager().getPackageInstaller();
-                PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(
-                    PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-                p.setAppPackageName(pkg);
-                int id = pi.createSession(p);
-                try (PackageInstaller.Session s = pi.openSession(id)) {
-                    if (encrypted) {
-                        JSONObject grant = accountRequest((beta ? "/api/beta-download?app=" : "/api/private-download?app=") + Uri.encode(pkg) + "&secure=1", accountCookie, null);
-                        if (grant == null) throw new IOException("Sign into the account that accepted the invite");
-                        checkRelease(grant,expectedRelease,expectedVersion);
-                        installedRelease=grant.optString("release_id","");
-                        releaseVersion=grant.optInt("version_code",expectedVersion);
-                        installPrivateApk(s, pkg, grant);
-                    } else {
-                    String downloadUrl = url;
+                JSONObject grant=null;
+                // Authenticate and validate the release before allocating an Android install session.
+                if (encrypted || secured) {
+                    String path=encrypted?(beta?"/api/beta-download?app=":"/api/private-download?app=")+Uri.encode(pkg)+"&secure=1":"/api/game-download?app="+Uri.encode(pkg);
+                    grant=accountRequest(path,accountCookie,null);
+                    if(grant==null)throw new InstallSignInRequired();
+                    checkRelease(grant,expectedRelease,expectedVersion);
+                    installedRelease=grant.optString("release_id","");
+                    releaseVersion=grant.optInt("version_code",expectedVersion);
                     if (secured) {
-                        JSONObject grant = accountRequest("/api/game-download?app=" + Uri.encode(pkg), accountCookie, null);
-                        if (grant == null) throw new IOException("Sign into Metalud to install this game");
-                        checkRelease(grant,expectedRelease,expectedVersion);
-                        installedRelease=grant.optString("release_id","");
-                        releaseVersion=grant.optInt("version_code",expectedVersion);
-                        downloadUrl = grant.optString("url");
+                        downloadUrl=grant.optString("url");
                         if (!trustedReleaseAsset(downloadUrl)) throw new IOException("Invalid download URL");
                     }
-                    HttpURLConnection c = open(downloadUrl);
-                    long total = c.getContentLengthLong();
-                    CountingStream in = new CountingStream(c.getInputStream(), total, pkg);
-                    if (url.toLowerCase(Locale.US).endsWith(".xapk")) {
-                        installXapk(s, pkg, in);
-                    } else {
-                        try (OutputStream out = s.openWrite("app.apk", 0, total > 0 ? total : -1)) {
-                            copy(in, out);
-                            s.fsync(out);
-                        }
-                    }
-                    in.close();
-                    }
-                    ui.post(() -> setProgress(pkg, "Installing..."));
-                    LicenseStore.pending(this,id,pkg,installedRelease,releaseVersion);
-                    Intent cb = new Intent(this, InstallReceiver.class).putExtra("pkg", pkg).putExtra("license_session", id);
-                    PendingIntent pend = PendingIntent.getBroadcast(this, id, cb,
-                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
-                    s.commit(pend.getIntentSender());
                 }
-                // Clear the "Installing..." label after a while; onResume refreshes the real state.
-                ui.postDelayed(() -> { setProgress(pkg, null); render(true); }, 15000);
-            } catch (Exception e) {
-                ui.post(() -> {
-                    setProgress(pkg, null);
-                    if (pkg.equals(getPackageName())) selfUpdateStarted = false;
-                    toast("Download failed: " + e.getMessage());
-                });
+                installer=getPackageManager().getPackageInstaller();
+                PackageInstaller.SessionParams p=new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                p.setAppPackageName(pkg);id=installer.createSession(p);
+                try(PackageInstaller.Session session=installer.openSession(id)) {
+                    if(encrypted) installPrivateApk(session,pkg,grant);
+                    else {
+                        HttpURLConnection connection=open(downloadUrl);
+                        try {
+                            int status=connection.getResponseCode();
+                            if(status!=200)throw new IOException("Download server HTTP "+status);
+                            long total=connection.getContentLengthLong();
+                            try(CountingStream in=new CountingStream(connection.getInputStream(),total,pkg)) {
+                                if(url.toLowerCase(Locale.US).endsWith(".xapk")) installXapk(session,pkg,in);
+                                else try(OutputStream out=session.openWrite("app.apk",0,total>0?total:-1)) {
+                                    copy(in,out);session.fsync(out);
+                                }
+                                if(!url.toLowerCase(Locale.US).endsWith(".xapk")&&total>0&&in.done!=total)throw new IOException("Incomplete APK download");
+                            }
+                        } finally { connection.disconnect(); }
+                    }
+                    ui.post(()->setProgress(pkg,"Installing..."));
+                    LicenseStore.pending(this,id,pkg,installedRelease,releaseVersion);
+                    Intent cb=new Intent(this,InstallReceiver.class).putExtra("pkg",pkg).putExtra("license_session",id);
+                    PendingIntent pend=PendingIntent.getBroadcast(this,id,cb,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_MUTABLE);
+                    session.commit(pend.getIntentSender());committed=true;
+                }
+                ui.postDelayed(()->{setProgress(pkg,null);render(true);},15000);
+            } catch(InstallSignInRequired e) {
+                ui.post(()->requireInstallSignIn(pkg));
+            } catch(Exception e) {
+                // Avoid printing a signed GitHub download URL or other credentials in the UI.
+                String reason=e.getMessage(),message="Download failed. Check your connection and try again.";
+                if(reason!=null&&(reason.matches("(?:Account service|Download server) HTTP [0-9]{3}")
+                    ||reason.equals("A newer release is available. Refresh the store and try again.")
+                    ||reason.equals("Incomplete APK download")||reason.equals("Incomplete private APK")
+                    ||reason.equals("Invalid download URL")||reason.equals("Invalid private download")))message=reason;
+                final String error=message;
+                ui.post(()->{if(pkg.equals(getPackageName()))selfUpdateStarted=false;showDownloadError(pkg,error);});
+            } finally {
+                if(!committed&&installer!=null&&id>=0)try{installer.abandonSession(id);}catch(Exception ignored){}
             }
         });
     }
